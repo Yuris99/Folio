@@ -1,7 +1,6 @@
 import type { PostingRecommendation, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, ConsultationRecord, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, SupportDocument, TaskItem, User, VaultNote, Workspace } from './types';
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
-// Absolute address the user's bot calls; follows the same API base as the app.
 const requestTimeoutMs = Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS || 15000);
 
 export class ApiError extends Error {
@@ -63,6 +62,11 @@ export const api = {
   syncGoogleCalendar: () => request<{ created: number; updated: number; removed: number; failed: number; skipped: number; total: number; lastSyncedAt: string; failures: string[] }>('/calendar/sync', { method: 'POST' }, 60_000),
   disconnectGoogleCalendar: () => request<void>('/calendar/disconnect', { method: 'POST' }),
   exportUrl: () => `${apiBaseUrl}/account/export`,
+  listAiKeys: () => request<AiKey[]>('/ai-keys'),
+  createAiKey: (name: string) => request<AiKey & { token: string }>('/ai-keys', json('POST', { name })),
+  revokeAiKey: (id: string) => request<void>(`/ai-keys/${id}`, { method: 'DELETE' }),
+  // Folio MCP sits under the API prefix, so it follows the same proxy (Vercel → NAS) as the app.
+  mcpUrl: () => `${new URL(apiBaseUrl, window.location.href).href.replace(/\/$/, '')}/mcp`,
   importCareerData: (payload: unknown) => request<{ workspace: Workspace; imported: { profileFields: number; profileItems: number; facts: number; skippedDuplicates: number } }>('/career-import', json('POST', payload)),
   importChatData: (payload: unknown) => request<{ workspace: Workspace; imported: { total: number; skippedDuplicates: number } }>('/chat-import', json('POST', payload)),
   deleteAccount: () => request<void>('/account', { method: 'DELETE' }),
@@ -86,6 +90,7 @@ export const api = {
   analyzeJob: (payload: Pick<Job, 'company' | 'role' | 'deadline' | 'url' | 'description'>) => request<{ skills: string[] }>('/ai/jobs/analyze', json('POST', payload)),
   createApplication: (payload: ApplicationPayload) => request<Application>('/applications', json('POST', payload)),
   updateApplication: (id: string, payload: Partial<ApplicationPayload>) => request<Application>(`/applications/${id}`, json('PATCH', payload)),
+  advanceApplication: (id: string, payload: { result?: '합격' | '불합격'; reason?: string } = {}) => request<{ application: Application; completed: { name: string; result: string }; next: { name: string; date: string } | null }>(`/applications/${id}/advance`, json('POST', payload)),
   restoreApplication: (id: string) => request<Application>(`/applications/${id}/restore`, { method: 'POST' }),
   deleteApplication: (id: string) => request<void>(`/applications/${id}`, { method: 'DELETE' }),
   createTask: (payload: Omit<TaskItem, 'id'>) => request<TaskItem>('/tasks', json('POST', payload)),
@@ -102,4 +107,5 @@ export const api = {
   fileUrl: (id: string) => `${apiBaseUrl}/files/${id}`
 };
 
+export interface AiKey { id: string; name: string; prefix: string; createdAt: string; lastUsedAt: string }
 export interface NewPostingPayload { company: string; title: string; url: string; description: string; location: string; experience: string; deadline: string; recommendation: PostingRecommendation }

@@ -14,6 +14,7 @@
 - 프론트엔드 origin에 대해 credential 포함 CORS 허용
 - 모든 사용자 데이터 API는 인증된 사용자 ID로 범위를 제한
 - API 응답은 `Cache-Control: no-store`로 캐시하지 않음
+- AI 연결 키: `Authorization: Bearer folio_…` 헤더로 세션 쿠키 대신 인증한다. 계정 삭제·초기화, 키 관리, 캘린더 연결·해제, 로그아웃은 `403 KEY_NOT_ALLOWED`. 키당 1분 120회. MCP 연결은 [FOLIO_MCP.md](./FOLIO_MCP.md)
 - 정적 페이지와 API에 CSP, 클릭재킹 방지, MIME 스니핑 방지 헤더 적용
 - 운영 환경에서는 HSTS와 Secure 세션 쿠키 적용
 
@@ -53,6 +54,15 @@ GOOGLE_REDIRECT_URI=http://localhost:4173/api/v1/auth/google/callback
 
 세션을 폐기하고 `204`를 반환한다.
 
+## AI 연결 키와 Folio MCP
+
+- `GET /api/v1/ai-keys`: 키 목록 (`id, name, prefix, createdAt, lastUsedAt`). 키 원문과 해시는 주지 않는다.
+- `POST /api/v1/ai-keys`: `{name}`. `201`에 `token`이 한 번만 담긴다. 계정당 10개.
+- `DELETE /api/v1/ai-keys/:id`: 폐기. `204`.
+- `POST /api/v1/mcp`: MCP(Streamable HTTP, JSON 응답, 세션 없음). AI 연결 키 필요.
+
+위 키 관리 경로는 로그인 세션으로만 쓸 수 있다.
+
 ## 초기 데이터
 
 추천 공고 계약:
@@ -88,6 +98,7 @@ GOOGLE_REDIRECT_URI=http://localhost:4173/api/v1/auth/google/callback
 - `POST /api/v1/applications` — 지원 생성
 - `PATCH /api/v1/applications/:id` — 지원 일부 수정 및 상태 변경
 - `DELETE /api/v1/applications/:id` — 지원 삭제
+- `POST /api/v1/applications/:id/advance` — `{result?:'합격'|'불합격', reason?}` 지금 전형 단계를 끝내고 다음 단계로 넘김. 단계가 없으면 `409 NO_PROCESS_STEP`. 응답 `{application, completed:{name,result}, next:{name,date}|null}`. 규칙은 [FOLIO_MCP.md](./FOLIO_MCP.md)
 
 생성/수정 payload:
 

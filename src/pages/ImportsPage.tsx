@@ -1,6 +1,7 @@
 import { useMemo, useState, type ChangeEvent } from 'react';
 import { api } from '../api';
 import { importPrompts, parseImport, type ImportKind } from '../components/CareerImportModal';
+import { AiConnectPanel } from '../components/AiConnectPanel';
 import { PageHead } from '../components/Common';
 import type { Mutation } from '../hooks/useFolio';
 import type { ConsultationRecord } from '../types';
@@ -21,8 +22,10 @@ export function ImportsPage({ mutate }: { mutate: Mutation }) {
   function file(event:ChangeEvent<HTMLInputElement>){const selected=event.target.files?.[0];if(!selected)return;const reader=new FileReader();reader.onload=()=>setText(String(reader.result||''));reader.readAsText(selected);}
   async function submit(){if(!validation.value)return;if(kind==='consultations'){const records=(validation.value as {records:Partial<ConsultationRecord>[]}).records;await mutate('상담·Q&A 가져오기',()=>Promise.all(records.map(item=>api.createConsultation({...emptyConsultation,...item,attachmentIds:[]}))));}else if(validation.value.format==='folio-career-import')await mutate('커리어 가져오기',()=>api.importCareerData(validation.value));else await mutate(`${configs[kind].label} 가져오기`,()=>api.importChatData(validation.value));setText('');setNotice(`${validation.count}개 항목을 ${configs[kind].destination}에 저장했습니다.`);}
   return <>
-    <PageHead kicker="AI CHAT IMPORT" title="AI 채팅에서 가져오기" description="기존 채팅의 내용을 Folio 형식으로 정리해 한 번에 저장합니다. Folio의 AI 토큰은 사용하지 않습니다." />
+    <PageHead kicker="AI" title="AI 연결" description="AI 에이전트가 Folio를 직접 쓰게 연결하거나, 기존 AI 채팅의 내용을 정리해 가져옵니다. Folio의 AI 토큰은 사용하지 않습니다." />
     <section className="import-page">
+      <AiConnectPanel />
+      <h2 className="import-section-title">AI 채팅에서 가져오기</h2>
       <div className="import-page-step"><span>1</span><div><h2>가져올 데이터 선택</h2><p>채팅의 주제에 맞는 형식을 선택하세요. 종류가 섞여 있다면 각각 한 번씩 가져오는 것이 정확합니다.</p></div></div>
       <div className="import-big-grid">{(Object.keys(configs) as PageKind[]).map(item=><button key={item} className={kind===item?'active':''} onClick={()=>select(item)}><i>{configs[item].icon}</i><span><b>{configs[item].label}</b><small>{configs[item].description}</small><em>저장 위치 · {configs[item].destination}</em></span></button>)}</div>
       <div className="import-page-columns">

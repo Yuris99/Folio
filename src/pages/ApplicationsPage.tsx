@@ -33,6 +33,8 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
   // 불합격한 단계: 'documents'(서류) · 단계 id · ''(기록 안 함)
   const [rejectStage, setRejectStage] = useState('');
   const [calendarWarning, setCalendarWarning] = useState('');
+  // 방금 넘긴 단계를 되돌릴 수 있게 넘기기 전 값을 잠시 보관합니다.
+  const [advanced, setAdvanced] = useState<{ id: string; message: string; before: Partial<ApplicationPayload> } | null>(null);
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentTime(Date.now()), 30_000);
     return () => window.clearInterval(timer);
@@ -242,9 +244,26 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     setModalOpen(false);
   }
 
+  async function advance(application: Workspace['applications'][number]) {
+    const before: Partial<ApplicationPayload> = { status: application.status, processSteps: application.processSteps || [], nextProcess: application.nextProcess || '', next: application.next || '', nextDate: application.nextDate || '', documentResult: application.documentResult || '', appliedAt: application.appliedAt || '' };
+    const result = await mutate('전형 단계 넘기기', () => api.advanceApplication(application.id));
+    const company = getJob(workspace, application).company;
+    setAdvanced({ id: application.id, before, message: `${company} · ${result.completed.name} ${result.completed.result === '합격' ? '통과' : '완료'} → ${result.next ? `다음: ${result.next.name}${result.next.date ? ` (${dateLabel(result.next.date)})` : ''}` : '남은 단계 없음 · 결과 대기'}` });
+    await syncCalendarAfterStatusChange();
+  }
+
+  async function undoAdvance() {
+    if (!advanced) return;
+    const { id, before } = advanced;
+    setAdvanced(null);
+    await mutate('단계 넘기기 되돌리기', () => api.updateApplication(id, before));
+    await syncCalendarAfterStatusChange();
+  }
+
   return <>
     <PageHead kicker="APPLICATIONS" title="지원 관리" description="작성 중인 서류부터 종료된 지원까지 모두 기록합니다." />
     {calendarWarning && <p className="calendar-sync-state error" role="status">{calendarWarning}</p>}
+    {advanced && <p className="calendar-sync-state advance-notice" role="status"><span>{advanced.message}</span><span className="advance-notice-actions"><button type="button" className="text-button" onClick={() => void undoAdvance().catch(() => undefined)}>되돌리기</button><button type="button" className="text-button" onClick={() => setAdvanced(null)} aria-label="알림 닫기">닫기</button></span></p>}
     {rejectId && <Modal title="불합격 사유" kicker="APPLICATION RESULT" onClose={() => { if (!rejectSaving) setRejectId(''); }}><form onSubmit={(event) => { event.preventDefault(); void saveRejection(); }}><label>사유 메모 (선택)<textarea autoFocus rows={5} value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="안내받은 사유나 다음 지원에 참고할 내용을 적어 주세요." /></label><fieldset className="reject-stage"><legend>어느 단계에서 불합격했나요?</legend><div>{rejectStageOptions.map((option) => <label key={option.value || 'none'} className={rejectStage === option.value ? 'active' : ''}><input type="radio" name="rejectStage" checked={rejectStage === option.value} onChange={() => setRejectStage(option.value)} />{option.label}</label>)}</div><small>{rejectStage ? '고른 단계에 불합격, 그 앞 단계에는 합격이 기록돼 통계에 반영돼요.' : '단계별 통과율에는 반영되지 않아요.'}</small></fieldset><p className="empty-note">불합격 탭에만 표시되며 관련 일정과 할 일은 숨겨집니다.</p><div className="modal-actions"><button type="button" className="button ghost" disabled={rejectSaving} onClick={() => setRejectId('')}>취소</button><button className="button primary" disabled={rejectSaving}>{rejectSaving ? '저장 중…' : '불합격으로 저장'}</button></div></form></Modal>}
     <div className="view-actions"><SupportTabs active="applications" navigate={navigate} /><div className="view-actions-buttons"><button className="button ghost" onClick={() => navigate('jobs')}>공고보관함</button><button className="button primary" onClick={() => open()}><Icon name="plus" size={16} />지원 추가</button></div></div>
     <section className="app-overview" aria-label="지원 요약">
@@ -321,7 +340,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
             </div>
           </div>
           {isRejected(application.status) ? <div className="app-card-reason"><small>불합격 사유</small><p>{application.rejectionReason || '아직 남긴 사유가 없습니다.'}</p><button className="text-button" onClick={() => openRejection(application.id)}>사유 수정</button></div> : <>
-            <div className={`app-card-cell app-card-next ${nextUrgent ? 'is-urgent' : ''}`}><small>다음 전형</small><strong className="cell-line"><span className="cell-text">{nextLabel === '미정' || nextLabel === '없음' ? '다음 전형 미정' : nextLabel}</span>{processDays !== null && processDays >= 0 && <em className="dday">{ddayText(processDays)}</em>}</strong><span>{activeProcessDateLabel || '날짜 미정'}</span>{waiting && <span className="app-waiting" title={`${dateLabel(new Date(waiting.since).toISOString())} 기준`}>{waiting.label} 후 <b>{waiting.days}일 대기</b></span>}{deadlineIsNext && <DeadlineCountdown deadline={job.deadline} compact />}</div>
+            <div className={`app-card-cell app-card-next ${nextUrgent ? 'is-urgent' : ''}`}><small>다음 전형</small><strong className="cell-line"><span className="cell-text">{nextLabel === '미정' || nextLabel === '없음' ? '다음 전형 미정' : nextLabel}</span>{processDays !== null && processDays >= 0 && <em className="dday">{ddayText(processDays)}</em>}</strong><span>{activeProcessDateLabel || '날짜 미정'}</span>{waiting && <span className="app-waiting" title={`${dateLabel(new Date(waiting.since).toISOString())} 기준`}>{waiting.label} 후 <b>{waiting.days}일 대기</b></span>}{deadlineIsNext && <DeadlineCountdown deadline={job.deadline} compact />}{activeProcessStep && <button type="button" className="advance-step" onClick={() => void advance(application).catch(() => undefined)} title={`${activeProcessStep.name} 단계를 끝내고 다음 단계로 넘깁니다`}>{activeProcessStep.name.includes('서류') ? '제출 완료' : '통과'} → 다음 단계</button>}</div>
             {normalizedStatus === '전형 진행'
               ? <div className="app-card-cell app-card-date"><small>전형 진행</small>{processStepsForProgress.length ? <><span className="app-card-progress"><strong>{completedSteps} / {processStepsForProgress.length}단계</strong><span className="process-progress-track"><i style={{ width: `${processProgress}%` }} /></span></span>{processStepsForProgress.some((step) => step.result) && <span className="step-result-chain">{processStepsForProgress.filter((step) => step.result).map((step) => <i key={step.id} className={`doc-${documentResultClass(step.result)}`}>{step.name} {step.result === '합격' ? '✓' : '✕'}</i>)}</span>}</> : <strong className="muted-value">단계 미등록</strong>}{documentSelect}</div>
               : deadlineIsNext || (!job.deadline && !job.alwaysOpen)

@@ -2,6 +2,8 @@
 
 Folio는 공고를 직접 수집하거나 분석하지 않습니다. 사용자나 사용자 계정으로 로그인한 봇(그록봇 등)이 화면에서 추천 공고를 넣고, 사용자는 추천 공고 화면에서 등록하거나 거절합니다.
 
+Claude Code·Codex 같은 AI 에이전트는 화면 대신 Folio MCP의 `folio_add_recommendations` 도구로 넣을 수 있습니다. [FOLIO_MCP.md](./FOLIO_MCP.md)를 참고하세요.
+
 ## 넣는 곳
 
 **추천 공고 → + 공고 추가**에 아래 항목을 입력합니다.

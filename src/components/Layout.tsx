@@ -19,7 +19,7 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
     { view: 'vault', icon: 'archive', label: '통합 보관함' },
     { view: 'consultations', icon: 'message', label: '상담·Q&A' },
     { view: 'career', icon: 'user', label: '커리어' },
-    { view: 'imports', icon: 'download', label: 'AI 가져오기' }
+    { view: 'imports', icon: 'download', label: 'AI 연결' }
   ] }
 ];
 const navItems = navGroups.flatMap((group) => group.items);

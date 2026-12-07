@@ -3350,3 +3350,36 @@ input, textarea, select { color: var(--text); }
 .add-posting-grid label small, .add-posting-levels legend small { color: var(--muted); font-weight: 400; }
 @media (max-width: 680px) { .add-posting-grid { grid-template-columns: minmax(0, 1fr); } }
 .career-grade.expected { border-style: dashed; color: var(--muted); font-weight: 700; }
+
+/* AI 연결 (Folio MCP) */
+.ai-connect { display: grid; gap: 16px; }
+.ai-connect h3 { margin: 0 0 4px; font-size: 14px; }
+.ai-connect-create { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.ai-connect-create label { display: grid; gap: 6px; flex: 1 1 220px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.ai-connect-fresh { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--accent-line); border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; }
+.ai-connect-guides { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ai-connect-guides > div { display: grid; grid-template-rows: auto auto 1fr; min-width: 0; }
+.ai-connect-guides p, .ai-connect-note { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.ai-connect-code { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.ai-connect-code pre, .ai-connect-code code { flex: 1; min-width: 0; height: auto; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text-2); font: 12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.ai-connect-list-title { margin-top: 4px !important; }
+.ai-connect-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ai-connect-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.ai-connect-list li > div { display: grid; gap: 3px; min-width: 0; }
+.ai-connect-list small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.import-section-title { margin: 12px 0 0; font-size: 18px; }
+@media (max-width: 900px) { .ai-connect-guides { grid-template-columns: 1fr; } .ai-connect-code { flex-direction: column; align-items: stretch; } .ai-connect-code .button { width: 100%; } }
+
+/* 지원 카드에서 전형 단계를 바로 넘기기 */
+.app-card-cell > .advance-step { justify-self: start; margin-top: 6px; min-height: 30px; padding: 0 10px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.app-card-cell > .advance-step:hover { border-color: var(--accent); }
+.app-card-cell > .advance-step:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.advance-notice { border-color: var(--accent-line); color: var(--accent-text); }
+.advance-notice-actions { display: inline-flex; gap: 12px; flex-shrink: 0; }
+.advance-notice .text-button { color: inherit; font-weight: 700; }
+.ai-connect-examples p { margin: 0 0 10px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.ai-connect-examples code { font: 12px ui-monospace,SFMono-Regular,Consolas,monospace; }
+.ai-connect-examples ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ai-connect-examples li { display: grid; gap: 4px; align-content: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.ai-connect-examples li span { color: var(--text-2); line-height: 1.5; }
+.ai-connect-examples li code { color: var(--muted); overflow-wrap: anywhere; }

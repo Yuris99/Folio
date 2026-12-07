@@ -2,7 +2,9 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { Readable } = require('stream');
 const discovery = require('./lib/job-discovery');
+const { createMcp } = require('./lib/folio-mcp');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'dist');
@@ -157,6 +159,7 @@ function cookies(req) {
 }
 function sessionCookie(id, maxAge = 60 * 60 * 24 * 14) { return `folio_session=${encodeURIComponent(id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${IS_PROD?'; Secure':''}`; }
 function getUser(req) {
+  if (req.folioUser) return req.folioUser;
   const session = db.sessions[cookies(req).folio_session];
   if (!session || new Date(session.expiresAt) < new Date()) return null;
   return db.users[session.userId] || null;
@@ -405,8 +408,87 @@ function localDocument(workspace,job) {
 }
 
 
+// ---------- AI keys: the user's own AI agents (Folio MCP or the REST API) act as the user ----------
+// A key works like the signed-in user, except for account, key and connection management.
+const AI_KEY_LIMIT={windowMs:60_000,max:120}, MAX_AI_KEYS=10;
+const aiKeyHits=new Map();
+const tokenHash=value=>crypto.createHash('sha256').update(String(value)).digest('hex');
+const aiKeyView=({hash,...key})=>key;
+function aiKeyAuth(req) {
+  const header=req.headers.authorization||'';
+  if(!header)return {};
+  const value=/^Bearer (folio_[A-Za-z0-9_-]{43})$/.exec(header)?.[1];
+  const hash=value&&tokenHash(value);
+  for(const user of Object.values(db.users)){
+    const key=hash&&(user.aiKeys||[]).find(item=>item.hash===hash);
+    if(!key)continue;
+    const current=Date.now(),hits=(aiKeyHits.get(key.id)||[]).filter(time=>current-time<AI_KEY_LIMIT.windowMs);
+    if(hits.length>=AI_KEY_LIMIT.max)return {error:[429,'요청이 너무 많습니다. 1분 뒤에 다시 시도해 주세요.','RATE_LIMITED']};
+    hits.push(current);aiKeyHits.set(key.id,hits);
+    if(!key.lastUsedAt||current-Date.parse(key.lastUsedAt)>60_000){key.lastUsedAt=now();saveDb();}
+    return {user};
+  }
+  return {error:[401,'AI 연결 키가 올바르지 않습니다. Folio의 AI 연결 화면에서 새 키를 만들어 주세요.','INVALID_AI_KEY']};
+}
+// Things only the person in the browser may do.
+const keyBlocked=route=>/^\/api\/v1\/(ai-keys(\/|$)|account$|workspace\/reset$|auth\/logout$|calendar\/(connect|disconnect)$)/.test(route);
+
+// Run an /api/v1 request in-process as the key's user, so MCP tools reuse the same handlers and checks.
+function callApi(user,method,apiPath,payload) {
+  const req=Readable.from(payload===undefined?[]:[Buffer.from(JSON.stringify(payload))]);
+  Object.assign(req,{method,url:`/api/v1${apiPath}`,headers:{},folioUser:user,viaKey:true});
+  return new Promise((resolve,reject)=>{
+    let status=200;
+    const res={headersSent:false,setHeader(){},writeHead(code){status=code;this.headersSent=true;return this;},
+      end(text){try{resolve({status,body:text?JSON.parse(String(text)):null});}catch(error){reject(error);}}};
+    api(req,res,new URL(req.url,'http://folio.internal')).catch(reject);
+  });
+}
+const mcp=createMcp({callApi});
+async function mcpEndpoint(req,res) {
+  res.setHeader('Cache-Control','no-store');
+  if(req.headers.origin&&req.headers.origin!==origin(req))return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
+  if(req.method!=='POST'){res.writeHead(405,{Allow:'POST'});return res.end();}
+  const auth=aiKeyAuth(req);
+  if(!auth.user){const [status,message,code]=auth.error||[401,'Authorization: Bearer <AI 연결 키> 헤더가 필요합니다.','MISSING_AI_KEY'];return send(res,status,{jsonrpc:'2.0',id:null,error:{code:-32001,message}},status===401?{'WWW-Authenticate':'Bearer realm="Folio"'}:{});}
+  return mcp.handle(req,res,auth.user,send);
+}
+
+// Finish the current process step in one go: passed moves on to the next step, failed closes the application.
+// A document step (name contains '서류') finishing as passed only means it was submitted.
+function advanceApplication(item,payload) {
+  const steps=(Array.isArray(item.processSteps)?item.processSteps:[]).map(step=>({...step}));
+  let index=steps.findIndex(step=>step.status==='진행 중');if(index<0)index=steps.findIndex(step=>step.status==='예정');
+  if(index<0)return null;
+  const step=steps[index],passed=payload.result!=='불합격',isDocument=String(step.name||'').includes('서류');
+  const today=new Date(Date.now()+9*3600_000).toISOString().slice(0,10);
+  step.status='완료';
+  if(passed){
+    if(!isDocument)step.result='합격';
+    if(isDocument&&!item.appliedAt)item.appliedAt=today;
+    // Reaching a later step means the documents passed.
+    if(!isDocument&&!item.documentResult)item.documentResult='합격';
+    if(['관심','작성 중','서류 준비','지원 준비'].includes(item.status))item.status='전형 진행';
+  }else{
+    step.result='불합격';item.status='불합격';
+    if(isDocument)item.documentResult='불합격';
+    else for(const [i,earlier] of steps.entries())if(i<index&&earlier.status!=='취소'&&!earlier.result&&!String(earlier.name||'').includes('서류'))Object.assign(earlier,{status:'완료',result:'합격'});
+    const reason=String(payload.reason||'').trim().slice(0,2000);if(reason)item.rejectionReason=reason;
+  }
+  const next=passed?steps.find(row=>row.status==='진행 중')||steps.find(row=>row.status==='예정'):undefined;
+  if(passed&&!next&&!isDocument)item.status='결과 대기';
+  Object.assign(item,{processSteps:steps,nextProcess:next?.name||'',next:next?.name||'',nextDate:next?.dateTbd?'':next?.date||'',updatedAt:now()});
+  return {application:item,completed:{name:step.name,result:step.result||''},next:next?{name:next.name,date:next.dateTbd?'':next.date||''}:null};
+}
+
 async function api(req,res,url) {
   const method=req.method, route=url.pathname;
+  if(!req.folioUser&&req.headers.authorization){
+    const auth=aiKeyAuth(req);
+    if(!auth.user)return fail(res,...auth.error);
+    req.folioUser=auth.user;req.viaKey=true;
+  }
+  if(req.viaKey&&keyBlocked(route))return fail(res,403,'AI 연결 키로는 할 수 없는 작업입니다. Folio 화면에서 직접 해 주세요.','KEY_NOT_ALLOWED');
   if(method==='GET'&&route==='/api/v1/health') return ok(res,{status:'ok',release:RELEASE,googleConfigured:Boolean(GOOGLE_CLIENT_ID&&GOOGLE_CLIENT_SECRET),aiProvider:AI_PROVIDER,aiConfigured:AI_PROVIDER==='gemini'?Boolean(GEMINI_API_KEY):Boolean(OPENAI_API_KEY)});
   if(method==='GET'&&route==='/api/v1/auth/google') return googleStart(req,res,url);
   if(method==='GET'&&route==='/api/v1/auth/google/callback') return googleCallback(req,res,url);
@@ -420,6 +502,9 @@ async function api(req,res,url) {
   const vaultChanged=ensureCareerVault(w),jobsChanged=dedupeJobs(w);if(vaultChanged||jobsChanged)saveDb();
   if(method==='GET'&&route==='/api/v1/bootstrap'){if(completePastProcessSteps(w))saveDb();return ok(res,{...w,discovery:{...discoveryState,items:discoveryState.items.map(item=>discovery.postingView(w,item))}});}
   if(method==='GET'&&route==='/api/v1/discovery/status')return ok(res,{items:discoveryState.items.map(item=>discovery.postingView(w,item))});
+  if(method==='GET'&&route==='/api/v1/ai-keys')return ok(res,(user.aiKeys||[]).map(aiKeyView));
+  const aiKeyMatch=route.match(/^\/api\/v1\/ai-keys\/([^/]+)$/);
+  if(aiKeyMatch&&method==='DELETE'){const before=(user.aiKeys||[]).length;user.aiKeys=(user.aiKeys||[]).filter(key=>key.id!==aiKeyMatch[1]);if(before===user.aiKeys.length)return fail(res,404,'AI 연결 키를 찾을 수 없습니다.','NOT_FOUND');aiKeyHits.delete(aiKeyMatch[1]);saveDb();res.writeHead(204);return res.end();}
   if(method==='GET'&&route==='/api/v1/calendar/status')return ok(res,{connected:Boolean(user.googleCalendar?.refreshToken),lastSyncedAt:user.googleCalendar?.lastSyncedAt||'',configured:Boolean(GOOGLE_CLIENT_ID&&GOOGLE_CLIENT_SECRET)});
   if(method==='GET'&&route==='/api/v1/calendar/connect')return googleCalendarStart(req,res,url,user);
   if(method==='POST'&&route==='/api/v1/calendar/sync'){try{return ok(res,await syncGoogleCalendar(user));}catch(error){console.error(error);return calendarSyncFailure(res,user,error);}}
@@ -432,6 +517,15 @@ async function api(req,res,url) {
     res.writeHead(200,{'Content-Type':item.type||'application/octet-stream','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(item.name)}`,'Content-Length':fs.statSync(filePath).size});return fs.createReadStream(filePath).pipe(res);
   }
   const payload=await body(req);
+  if(method==='POST'&&route==='/api/v1/ai-keys'){
+    if(req.headers.origin&&req.headers.origin!==origin(req))return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
+    user.aiKeys=Array.isArray(user.aiKeys)?user.aiKeys:[];
+    if(user.aiKeys.length>=MAX_AI_KEYS)return fail(res,400,`AI 연결 키는 ${MAX_AI_KEYS}개까지 만들 수 있습니다. 쓰지 않는 키를 먼저 폐기해 주세요.`,'TOO_MANY_AI_KEYS');
+    const name=String(payload.name||'').trim().slice(0,60);if(!name)return fail(res,400,'어떤 AI가 쓸 키인지 이름을 입력해 주세요.','INVALID_AI_KEY_NAME');
+    const token=`folio_${crypto.randomBytes(32).toString('base64url')}`;
+    const key={id:uid(),name,hash:tokenHash(token),prefix:token.slice(0,12),createdAt:now(),lastUsedAt:''};
+    user.aiKeys.unshift(key);saveDb();return ok(res,{...aiKeyView(key),token},201);
+  }
   if(route.startsWith('/api/v1/discovery/')){
     if(req.headers.origin&&req.headers.origin!==origin(req))return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
     try{
@@ -508,7 +602,7 @@ async function api(req,res,url) {
     if(facts.length){w.careerSources.unshift(source);w.careerFacts.unshift(...facts);}
     saveDb();return ok(res,{workspace:w,imported:{profileFields,profileItems,facts:facts.length,skippedDuplicates}});
   }
-  if(method==='POST'&&route==='/api/v1/workspace/reset'){delete user.botToken;removeUserUploads(user.id);user.workspace=defaultWorkspace(user.name,user.email);saveDb();return ok(res,user.workspace);}
+  if(method==='POST'&&route==='/api/v1/workspace/reset'){delete user.botToken;delete user.aiKeys;removeUserUploads(user.id);user.workspace=defaultWorkspace(user.name,user.email);saveDb();return ok(res,user.workspace);}
   if(method==='DELETE'&&route==='/api/v1/account'){
     removeUserUploads(user.id);
     for(const [id,session] of Object.entries(db.sessions))if(session.userId===user.id)delete db.sessions[id];
@@ -587,6 +681,13 @@ async function api(req,res,url) {
   }
   if(fileMatch&&method==='PATCH'){const item=(w.attachments||[]).find(x=>x.id===fileMatch[1]);if(!item)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const name=String(payload.name||'').trim().slice(0,200);if(!name)return fail(res,400,'파일 이름을 입력해 주세요.','INVALID_FILE_NAME');item.name=name;item.updatedAt=now();saveDb();return ok(res,item);}
   if(fileMatch&&method==='DELETE'){const index=(w.attachments||[]).findIndex(x=>x.id===fileMatch[1]);if(index<0)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.attachments.splice(index,1);const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);if(fs.existsSync(filePath))fs.unlinkSync(filePath);saveDb();res.writeHead(204);return res.end();}
+  const advanceMatch=route.match(/^\/api\/v1\/applications\/([^/]+)\/advance$/);
+  if(advanceMatch&&method==='POST'){
+    const item=w.applications.find(x=>x.id===advanceMatch[1]);if(!item)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');
+    if(payload.result!==undefined&&!['합격','불합격'].includes(payload.result))return fail(res,400,'result는 합격 또는 불합격이어야 합니다.','INVALID_RESULT');
+    const result=advanceApplication(item,payload);if(!result)return fail(res,409,'넘길 전형 단계가 없습니다. 먼저 전형 단계를 등록해 주세요.','NO_PROCESS_STEP');
+    saveDb();return ok(res,result);
+  }
   const restoreMatch=route.match(/^\/api\/v1\/applications\/([^/]+)\/restore$/);
   if(restoreMatch&&method==='POST'){
     const index=w.archivedApplications.findIndex(x=>x.id===restoreMatch[1]);
@@ -628,7 +729,7 @@ const server=http.createServer(async(req,res)=>{
   if(IS_PROD)res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
   if(req.url.startsWith('/api/v1/'))res.setHeader('Cache-Control','no-store');
   const url=new URL(req.url,origin(req));
-  try { if(url.pathname.startsWith('/api/v1/'))await api(req,res,url); else staticFile(req,res,url); }
+  try { if(url.pathname==='/api/v1/mcp')await mcpEndpoint(req,res); else if(url.pathname.startsWith('/api/v1/'))await api(req,res,url); else staticFile(req,res,url); }
   catch(error){console.error(error);if(!res.headersSent)fail(res,error.message==='PAYLOAD_TOO_LARGE'?413:400,error.message==='INVALID_JSON'?'JSON 형식이 올바르지 않습니다.':error.message==='PAYLOAD_TOO_LARGE'?'요청 용량이 너무 큽니다. 파일은 100MB 이하여야 합니다.':'요청 처리 중 오류가 발생했습니다.','SERVER_ERROR');}
 });
 pruneExpiredSessions();
