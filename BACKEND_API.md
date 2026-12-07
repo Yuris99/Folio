@@ -157,6 +157,18 @@ PDF 원본은 먼저 `/files`에 업로드한 뒤 반환된 ID를 `attachmentId`
 
 - `POST /api/v1/jobs` — 공고 저장
 
+## 관심 기업
+
+새 공고를 지켜볼 회사 목록이다. Folio가 직접 공고를 모으지 않고, 연결된 AI가 채용 페이지를 확인해 추천 공고로 넣는다. 목록은 `bootstrap`의 `watchCompanies`, 마지막으로 목록을 연 시각은 `watchSeenAt`에 있다.
+
+- `POST /api/v1/watch-companies` — `{name, aliases?, roles?, careersUrl?, note?}` 추가. 같은 회사(띄어쓰기·대소문자·`(주)`·`주식회사` 무시)가 있으면 `200`으로 기존 항목을 돌려준다. 최대 100개
+- `PATCH /api/v1/watch-companies/:id` — 일부 수정. 다른 항목과 이름이 겹치면 `409 DUPLICATE_WATCH`
+- `DELETE /api/v1/watch-companies/:id` — 삭제. 이미 들어온 추천 공고는 남는다
+- `POST /api/v1/watch-companies/:id/checked` — `{by?, note?}` AI가 확인했다고 기록 (`lastCheckedAt, lastCheckedBy, lastCheckNote`)
+- `POST /api/v1/watch-companies/seen` — 사용자가 목록을 열었다고 기록. 이 시각 뒤에 들어온 공고만 새 공고로 센다
+
+추천 공고(`discovery.items`)에는 회사명이 관심 기업 이름이나 다른 이름과 같으면 `watchId`가 붙는다. `roles`가 비었거나 공고 제목에 그 단어가 있으면 `watchAlert: true`다. 결정 전이고 마감되지 않았으며 `watchSeenAt` 뒤에 들어온 `watchAlert` 공고가 화면의 새 공고다.
+
 ## 할 일과 일정
 
 - `POST /api/v1/tasks` — 할 일 생성

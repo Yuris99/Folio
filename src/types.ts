@@ -1,4 +1,4 @@
-export type View = 'home' | 'applications' | 'documents' | 'vault' | 'calendar' | 'career' | 'imports' | 'consultations' | 'jobs' | 'recommendations' | 'interviews' | 'stats';
+export type View = 'home' | 'applications' | 'documents' | 'vault' | 'calendar' | 'career' | 'imports' | 'consultations' | 'jobs' | 'recommendations' | 'watch' | 'interviews' | 'stats';
 
 export interface User {
   id: string;
@@ -324,6 +324,23 @@ export interface Workspace {
   consultations: ConsultationRecord[];
   vaultNotes: VaultNote[];
   discovery: DiscoveryState;
+  watchCompanies: WatchCompany[];
+  // When the user last opened the watch list; postings added after it count as new.
+  watchSeenAt: string;
+}
+
+// A company the user wants new postings from. A connected AI checks it and adds postings as recommendations.
+export interface WatchCompany {
+  id: string;
+  name: string;
+  aliases: string[];
+  roles: string[];
+  careersUrl: string;
+  note: string;
+  createdAt: string;
+  lastCheckedAt: string;
+  lastCheckedBy: string;
+  lastCheckNote: string;
 }
 
 // Why a posting was recommended, plus the same five priority levels applications use.
@@ -359,6 +376,9 @@ export interface DiscoveredJob {
   savedJobId?: string;
   suppressed?: boolean;
   matchedKeywords?: string[];
+  // Set when the company is on the watch list; watchAlert also needs a watched role keyword in the title.
+  watchId?: string;
+  watchAlert?: boolean;
   recommendation?: PostingRecommendation;
   // Older postings analysed by the removed ChatGPT connection.
   analysis?: { score: number | null; summary: string };

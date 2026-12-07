@@ -5,6 +5,7 @@ const date = (value: string) => value ? new Date(value).toLocaleString('ko-KR', 
 // MCP 프롬프트(lib/folio-mcp.js prompts)와 같은 목록입니다. Claude Code에서는 /mcp__folio__<이름>으로 부릅니다.
 const examples = [
   { prompt: 'recommend_jobs', title: '추천 공고 찾기', say: '내 경력이랑 거절 이유 보고 서울 백엔드 공고 10개 찾아서 Folio 추천에 넣어 줘' },
+  { prompt: 'check_watch_companies', title: '관심 기업 새 공고', say: 'Folio 관심 기업들 채용 페이지 확인해서 새 공고 있으면 추천에 넣어 줘' },
   { prompt: 'update_progress', title: '전형 진행 기록', say: '카카오 서류 붙었어. 1차 면접은 다음 주 화요일 오후 2시야' },
   { prompt: 'draft_cover_letter', title: '자기소개서 초안', say: '네이버 지원 자소서 초안 써서 Folio에 저장해 줘. 문항은 지원 동기 700자' },
   { prompt: 'prepare_interview', title: '면접 준비', say: '가장 가까운 면접 예상 질문이랑 답변 근거 정리해 줘' },

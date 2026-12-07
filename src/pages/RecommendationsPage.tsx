@@ -101,7 +101,7 @@ export function RecommendationsPage({ workspace, mutate }: { workspace: Workspac
       <button className="discovery-card-main" onClick={() => setSelectedId(item.id)}>
         <div className="discovery-card-top"><span className="discovery-company">{item.company || '기업명 확인 필요'}</span>{score && <span className="discovery-score scored">{score}</span>}</div>
         <h2>{item.title}</h2><p className="discovery-meta">{[item.location || '지역 확인 필요', item.experience || '경력 조건 확인 필요'].join(' · ')}</p>
-        <div className="tag-row">{isClosed(item) && <span className="tag discovery-closed">마감됨</span>}{item.hidden && <span className="tag discovery-closed">거절함</span>}<span className="tag">{sourceLabel(item)}</span></div>
+        <div className="tag-row">{isClosed(item) && <span className="tag discovery-closed">마감됨</span>}{item.hidden && <span className="tag discovery-closed">거절함</span>}{item.watchId && <span className="tag watch-tag">★ 관심 기업</span>}<span className="tag">{sourceLabel(item)}</span></div>
         <p className="discovery-card-summary">{reason ? <><b className="recommend-label">추천 사유</b>{reason}</> : item.description ? item.description.slice(0, 140) : '원문에서 상세 조건을 확인해 주세요.'}</p>
         {levels.length > 0 && <p className="recommend-levels">{levels.map(row => <span key={row.label}>{row.label} <b>{row.level}</b></span>)}</p>}
         {item.decision && <DecisionNote item={item} />}<div className="discovery-card-bottom"><small>{item.deadline ? <span className={isClosed(item) ? '' : deadlineMarkClass(item.deadline)}>{dateLabel(item.deadline)} 마감</span> : item.alwaysOpen ? '상시 채용' : '마감일 확인 필요'}</small><small>{timeLabel(item.discoveredAt)} 추가</small></div>

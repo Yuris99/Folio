@@ -1,4 +1,4 @@
-import type { PostingRecommendation, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, ConsultationRecord, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, SupportDocument, TaskItem, User, VaultNote, Workspace } from './types';
+import type { WatchCompany, PostingRecommendation, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, ConsultationRecord, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, SupportDocument, TaskItem, User, VaultNote, Workspace } from './types';
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 const requestTimeoutMs = Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS || 15000);
@@ -53,6 +53,10 @@ export const api = {
   restoreDiscoveredJob: (id: string) => request<DiscoveredJob>(`/discovery/postings/${id}`, json('PATCH', { hidden: false })),
   saveDiscoveredJob: (id: string) => request<Job>(`/discovery/postings/${id}/save`, { method: 'POST' }),
   decideDiscoveredJob: (id: string, payload: { decision: 'registered' | 'rejected'; reasons: string[]; note: string }) => request<{ posting: DiscoveredJob; job: Job | null }>(`/discovery/postings/${id}/decision`, json('POST', payload)),
+  createWatchCompany: (payload: WatchCompanyPayload) => request<WatchCompany>('/watch-companies', json('POST', payload)),
+  updateWatchCompany: (id: string, payload: Partial<WatchCompanyPayload>) => request<WatchCompany>(`/watch-companies/${id}`, json('PATCH', payload)),
+  deleteWatchCompany: (id: string) => request<void>(`/watch-companies/${id}`, { method: 'DELETE' }),
+  markWatchSeen: () => request<{ watchSeenAt: string }>('/watch-companies/seen', { method: 'POST' }),
   calendarStatus: () => request<{ connected: boolean; lastSyncedAt: string; configured?: boolean }>('/calendar/status'),
   connectGoogleCalendar() {
     const url = new URL(window.location.href.split('#')[0]);
@@ -107,5 +111,6 @@ export const api = {
   fileUrl: (id: string) => `${apiBaseUrl}/files/${id}`
 };
 
+export type WatchCompanyPayload = Pick<WatchCompany, 'name' | 'aliases' | 'roles' | 'careersUrl' | 'note'>;
 export interface AiKey { id: string; name: string; prefix: string; createdAt: string; lastUsedAt: string }
 export interface NewPostingPayload { company: string; title: string; url: string; description: string; location: string; experience: string; deadline: string; recommendation: PostingRecommendation }

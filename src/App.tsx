@@ -15,9 +15,10 @@ import { ConsultationsPage } from './pages/ConsultationsPage';
 import { ImportsPage } from './pages/ImportsPage';
 import { StatsPage } from './pages/StatsPage';
 import { VaultPage } from './pages/VaultPage';
+import { WatchPage } from './pages/WatchPage';
 import type { View } from './types';
 
-const views: View[] = ['home', 'applications', 'documents', 'vault', 'calendar', 'career', 'imports', 'consultations', 'jobs', 'recommendations', 'interviews', 'stats'];
+const views: View[] = ['home', 'applications', 'documents', 'vault', 'calendar', 'career', 'imports', 'consultations', 'jobs', 'recommendations', 'watch', 'interviews', 'stats'];
 
 function viewFromUrl(): View {
   const value = new URLSearchParams(window.location.search).get('view');
@@ -58,6 +59,7 @@ export default function App() {
     imports: <ImportsPage mutate={folio.mutate} />,
     jobs: <JobsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     recommendations: <RecommendationsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
+    watch: <WatchPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     stats: <StatsPage workspace={folio.workspace} navigate={navigate} />,
     interviews: <InterviewsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />
   }[view];

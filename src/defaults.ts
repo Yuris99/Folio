@@ -12,7 +12,7 @@ export const emptyWorkspace: Workspace = {
   profile: emptyProfile,
   stories: [], jobs: [], applications: [], archivedApplications: [], tasks: [], docs: [], interviews: [], attachments: [],
   careerVaultVersion: 1, careerSources: [], careerFacts: []
-  ,consultations: [], vaultNotes: [], discovery: emptyDiscovery
+  ,consultations: [], vaultNotes: [], discovery: emptyDiscovery, watchCompanies: [], watchSeenAt: ''
 };
 
 function array<T>(value: unknown): T[] {
@@ -60,6 +60,7 @@ export function normalizeWorkspace(value: Partial<Workspace> | undefined): Works
     careerSources: array(value?.careerSources),
     careerFacts: array(value?.careerFacts)
     ,consultations: array(value?.consultations), vaultNotes: array(value?.vaultNotes),
-    discovery: { items: array(value?.discovery?.items) }
+    discovery: { items: array(value?.discovery?.items) },
+    watchCompanies: array(value?.watchCompanies), watchSeenAt: typeof value?.watchSeenAt === 'string' ? value.watchSeenAt : ''
   };
 }

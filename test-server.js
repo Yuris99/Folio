@@ -336,10 +336,38 @@ async function json(path, options={}, cookie='') {
     assert.match(guide.structuredContent.guide,/folio_advance_application/);
     assert.equal(init.data.result.capabilities.prompts.listChanged,false);
     const promptList=await rpc({jsonrpc:'2.0',id:20,method:'prompts/list'});
-    assert.deepEqual(promptList.data.result.prompts.map(item=>item.name),['recommend_jobs','update_progress','draft_cover_letter','prepare_interview','weekly_review']);
+    assert.deepEqual(promptList.data.result.prompts.map(item=>item.name),['recommend_jobs','check_watch_companies','update_progress','draft_cover_letter','prepare_interview','weekly_review']);
     const prompt=await rpc({jsonrpc:'2.0',id:21,method:'prompts/get',params:{name:'update_progress',arguments:{update:'카카오 서류 합격'}}});
     assert.match(prompt.data.result.messages[0].content.text,/카카오 서류 합격[\s\S]*공통 규칙/);
     assert.equal((await rpc({jsonrpc:'2.0',id:22,method:'prompts/get',params:{name:'update_progress',arguments:{}}})).data.error.code,-32602);
+    // Watched companies: matching by name/alias, role keywords, new-posting marks, AI check records
+    const watched=await json('/api/v1/watch-companies',{method:'POST',body:JSON.stringify({name:'(주)워치랩',aliases:['WatchLab'],roles:['백엔드'],careersUrl:'https://watchlab.example/careers',note:'9월 공채'})},cookie);
+    assert.equal(watched.response.status,201);
+    const sameWatch=await json('/api/v1/watch-companies',{method:'POST',body:JSON.stringify({name:'워치랩 주식회사'})},cookie);
+    assert.equal(sameWatch.response.status,200);assert.equal(sameWatch.data.data.id,watched.data.data.id,'the same company is not added twice');
+    assert.equal((await json('/api/v1/watch-companies',{method:'POST',body:JSON.stringify({name:'나쁜링크',careersUrl:'javascript:alert(1)'})},cookie)).response.status,400);
+    assert.equal((await json('/api/v1/watch-companies',{method:'POST',body:JSON.stringify({name:' '})},cookie)).response.status,400);
+    const watchList=await callTool('folio_list',{section:'watch_companies'});
+    assert.equal(watchList.structuredContent.items[0].name,'(주)워치랩');
+    await callTool('folio_add_recommendations',{by:'Claude Code',postings:[{title:'백엔드 개발자 (Java)',url:'https://watchlab.example/jobs/1',company:'WatchLab',deadline:'2099-12-31'},{title:'프로덕트 디자이너',url:'https://watchlab.example/jobs/2',company:'워치랩',deadline:'2099-12-31'}]});
+    const watchBoot=(await json('/api/v1/bootstrap',{},cookie)).data.data;
+    const backend=watchBoot.discovery.items.find(item=>item.url==='https://watchlab.example/jobs/1'),designer=watchBoot.discovery.items.find(item=>item.url==='https://watchlab.example/jobs/2');
+    assert.equal(backend.watchId,watched.data.data.id);assert.equal(backend.watchAlert,true,'an alias and a role keyword match');
+    assert.equal(designer.watchId,watched.data.data.id);assert.equal(designer.watchAlert,false,'other roles are listed but do not alert');
+    assert.equal(watchBoot.watchSeenAt,'');
+    assert.equal((await callTool('folio_overview')).structuredContent.counts.watchPostingsWaiting,1);
+    const checked=await callTool('folio_mark_watch_checked',{id:watched.data.data.id,by:'Claude Code',note:'새 공고 1개'});
+    assert.equal(checked.structuredContent.lastCheckedBy,'Claude Code');assert.ok(checked.structuredContent.lastCheckedAt);
+    const watchedByMcp=await callTool('folio_save_watch_company',{name:'토스',roles:['서버']});
+    assert.ok(watchedByMcp.structuredContent.id);
+    const renamed=await callTool('folio_save_watch_company',{id:watchedByMcp.structuredContent.id,aliases:['Viva Republica']});
+    assert.deepEqual(renamed.structuredContent.aliases,['Viva Republica']);assert.equal(renamed.structuredContent.name,'토스');
+    assert.equal((await json(`/api/v1/watch-companies/${watchedByMcp.structuredContent.id}`,{method:'PATCH',body:JSON.stringify({name:'워치랩'})},cookie)).response.status,409);
+    const seen=await json('/api/v1/watch-companies/seen',{method:'POST'},cookie);
+    assert.ok(seen.data.data.watchSeenAt);
+    assert.match((await callTool('folio_guide',{topic:'watch'})).structuredContent.guide,/folio_mark_watch_checked/);
+    assert.equal((await json(`/api/v1/watch-companies/${watchedByMcp.structuredContent.id}`,{method:'DELETE'},cookie)).response.status,204);
+    assert.equal((await json(`/api/v1/watch-companies/${watchedByMcp.structuredContent.id}`,{method:'DELETE'},cookie)).response.status,404);
     const doc=await callTool('folio_save_document',{title:'엠씨피랩 자기소개서',content:'초안',jobId:decided.structuredContent.savedJobId});
     assert.ok(doc.structuredContent.id);
     const fact=await callTool('folio_add_career_fact',{category:'project',title:'Folio MCP'});
@@ -375,7 +403,7 @@ async function json(path, options={}, cookie='') {
     assert.equal(fs.existsSync(secondUploadDir),false);
     const deletedSession=await json('/api/v1/auth/session',{},secondCookie);
     assert.equal(deletedSession.response.status,401);
-    console.log('PASS health security auth privacy bootstrap profile career-vault universal-vault applications tasks interviews AI documents files export ai-keys mcp reset logout account-delete');
+    console.log('PASS health security auth privacy bootstrap profile career-vault universal-vault applications tasks interviews AI documents files export ai-keys mcp watch-companies reset logout account-delete');
   } finally {
     await stopServer();
     fs.rmSync(testDataDir,{recursive:true,force:true});

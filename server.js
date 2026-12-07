@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Readable } = require('stream');
 const discovery = require('./lib/job-discovery');
+const watch = require('./lib/watch-companies');
 const { createMcp } = require('./lib/folio-mcp');
 
 const ROOT = __dirname;
@@ -499,6 +500,7 @@ async function api(req,res,url) {
   w.vaultNotes=Array.isArray(w.vaultNotes)?w.vaultNotes:[];
   if(!Array.isArray(w.consultations))w.consultations=[];
   const discoveryState=discovery.ensureDiscovery(w);
+  const watchItems=watch.ensureWatch(w);
   const vaultChanged=ensureCareerVault(w),jobsChanged=dedupeJobs(w);if(vaultChanged||jobsChanged)saveDb();
   if(method==='GET'&&route==='/api/v1/bootstrap'){if(completePastProcessSteps(w))saveDb();return ok(res,{...w,discovery:{...discoveryState,items:discoveryState.items.map(item=>discovery.postingView(w,item))}});}
   if(method==='GET'&&route==='/api/v1/discovery/status')return ok(res,{items:discoveryState.items.map(item=>discovery.postingView(w,item))});
@@ -543,6 +545,25 @@ async function api(req,res,url) {
     }catch(error){
       const messages={INVALID_POSTING:'공고 제목, 올바른 URL, 마감일(YYYY-MM-DD), 평가 단계(1~5)를 확인해 주세요.',INVALID_DECISION:'등록 또는 거절을 선택해 주세요.'};
       return fail(res,400,messages[error.message]||'입력 형식을 확인해 주세요.',error.message);
+    }
+  }
+  if(route==='/api/v1/watch-companies'||route.startsWith('/api/v1/watch-companies/')){
+    if(req.headers.origin&&req.headers.origin!==origin(req))return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
+    try{
+      if(method==='POST'&&route==='/api/v1/watch-companies'){const result=watch.addWatch(watchItems,payload);saveDb();return ok(res,result.item,result.added?201:200);}
+      // Opening the watch list clears the "new posting" marks.
+      if(method==='POST'&&route==='/api/v1/watch-companies/seen'){w.watchSeenAt=now();saveDb();return ok(res,{watchSeenAt:w.watchSeenAt});}
+      const watchMatch=route.match(/^\/api\/v1\/watch-companies\/([^/]+)(?:\/(checked))?$/);
+      if(watchMatch){
+        const item=watchItems.find(x=>x.id===watchMatch[1]);if(!item)return fail(res,404,'관심 기업을 찾을 수 없습니다.','NOT_FOUND');
+        if(method==='POST'&&watchMatch[2]==='checked'){watch.markChecked(item,payload);saveDb();return ok(res,item);}
+        if(method==='PATCH'&&!watchMatch[2]){watch.updateWatch(watchItems,item,payload);saveDb();return ok(res,item);}
+        if(method==='DELETE'&&!watchMatch[2]){w.watchCompanies=watchItems.filter(x=>x!==item);saveDb();res.writeHead(204);return res.end();}
+      }
+    }catch(error){
+      const messages={INVALID_WATCH:'회사명과 올바른 채용 페이지 주소(http/https)를 확인해 주세요.',DUPLICATE_WATCH:'같은 이름의 관심 기업이 이미 있습니다.',TOO_MANY_WATCH:`관심 기업은 ${watch.MAX_WATCH}개까지 둘 수 있습니다.`};
+      if(!messages[error.message])throw error;
+      return fail(res,error.message==='DUPLICATE_WATCH'?409:400,messages[error.message],error.message);
     }
   }
   if(method==='POST'&&route==='/api/v1/chat-import'){
