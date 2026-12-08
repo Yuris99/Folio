@@ -68,18 +68,18 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0e131c;
-    --panel: #151b25;
-    --panel-2: #1b222e;
-    --panel-hover: #222a38;
+    --bg: #0c1016;
+    --panel: #191f29;
+    --panel-2: #212835;
+    --panel-hover: #29313f;
     --field: #11161f;
-    --line: #29313d;
-    --line-strong: #3a4353;
+    --line: #333c4a;
+    --line-strong: #4a5466;
     --field-line: #5a6475;
-    --text: #e8ebf1;
-    --text-2: #cdd1d9;
-    --muted: #aab1be;
-    --faint: #8b93a0;
+    --text: #eef0f4;
+    --text-2: #d0d5dd;
+    --muted: #adb4c0;
+    --faint: #929aa7;
     --accent: #87a8f7;
     --accent-strong: #a0bdff;
     --accent-soft: #1f2c4c;
@@ -125,18 +125,18 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0e131c;
-  --panel: #151b25;
-  --panel-2: #1b222e;
-  --panel-hover: #222a38;
+  --bg: #0c1016;
+  --panel: #191f29;
+  --panel-2: #212835;
+  --panel-hover: #29313f;
   --field: #11161f;
-  --line: #29313d;
-  --line-strong: #3a4353;
+  --line: #333c4a;
+  --line-strong: #4a5466;
   --field-line: #5a6475;
-  --text: #e8ebf1;
-  --text-2: #cdd1d9;
-  --muted: #aab1be;
-  --faint: #8b93a0;
+  --text: #eef0f4;
+  --text-2: #d0d5dd;
+  --muted: #adb4c0;
+  --faint: #929aa7;
   --accent: #87a8f7;
   --accent-strong: #a0bdff;
   --accent-soft: #1f2c4c;
@@ -3721,3 +3721,9 @@ input, textarea, select { color: var(--text); }
   .rl-actions .decision-register, .rl-actions .home-recommendation-register { padding: 0 14px; }
   .home-rl .rl-title { -webkit-line-clamp: 2; }
 }
+
+.theme-button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: transparent; color: var(--text-2); cursor: pointer; }
+.theme-button:hover { border-color: var(--line-strong); color: var(--text); }
+/* Dark: bold reads brighter than in light mode, so headings and values drop one weight. */
+:root[data-theme="dark"] .rl-title, :root[data-theme="dark"] .rc-key b, :root[data-theme="dark"] .rc-facts .strong dd { font-weight: 600; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .rl-title, :root:not([data-theme="light"]) .rc-key b, :root:not([data-theme="light"]) .rc-facts .strong dd { font-weight: 600; } }
