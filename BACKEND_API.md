@@ -68,9 +68,10 @@ GOOGLE_REDIRECT_URI=http://localhost:4173/api/v1/auth/google/callback
 추천 공고 계약:
 
 - `GET /api/v1/discovery/status`: 추천 공고 목록.
-- `POST /api/v1/discovery/postings`: 공고 직접 추가. `recommendation`에 추천 사유(`reason`), 추천한 곳(`by`), 0~100 점수(`score`), 5단계 평가(예상 직무선호도 `expectedGrade` S~D, `careerLevel`·`compensationLevel`·`passLevel`·`workLevel` 1~5)를 함께 넣을 수 있다. 예전 이름 `careerGrade`도 예상 직무선호도로 읽는다. 사용자가 정하는 직무선호도는 지원 기록의 `careerGrade`에만 있다.
-- `PATCH /api/v1/discovery/postings/:id`: `{hidden:boolean}`. 거절 취소 시 거절 이유도 지운다.
-- `POST /api/v1/discovery/postings/:id/decision`: `{decision:'registered'|'rejected', reasons:string[], note:string}`. 등록은 공고보관함에 저장하며 추천 사유·평가를 공고에 함께 옮긴다. 지원 기록은 만들지 않는다.
+- `POST /api/v1/discovery/postings`: 공고 직접 추가. `recommendation`에 추천 사유(`reason`), 추천한 곳(`by`), 추천도 0~100점(`score`), 5단계 평가(예상 직무선호도 `expectedGrade` S~D, `careerLevel`·`compensationLevel`·`passLevel`·`workLevel` 1~5)를 함께 넣을 수 있다. 예전 이름 `careerGrade`도 예상 직무선호도로 읽는다. 사용자가 정하는 직무선호도는 지원 기록의 `careerGrade`에만 있다. `recommendation.concerns`(확인할 점)도 받는다. `companyInfo`에는 회사 소개(`summary`), `industry`, `size`, 잡플래닛·블라인드 평점(`jobplanetRating`·`blindRating`, 0~5), `jobplanetUrl`·`blindUrl`·`homepage`를, `details`에는 `duties`·`requirements`·`preferred`·`techStack`·`benefits` 목록을 넣을 수 있다. `facts`에는 1~5 평가 대신 실제 조건을 넣는다: 신입·경력 구분 `experienceType`(`신입`·`경력`·`신입·경력`·`무관`)과 요구 연차 `experienceMin`·`experienceMax`(년, 0~40), 고용 형태 `employmentType`(`정규직`·`계약직`·`전환형 인턴`·`인턴`·`기타`, 다른 글은 가장 가까운 구분으로 바꾸고 원문은 `employmentNote`에 남긴다), 연봉 범위 `salaryMin`·`salaryMax`(만 원 정수, 하한 ≤ 상한)와 근거 `salaryNote`, `workStyle`·`workHours`·`workNote`, 사용자가 충족하는/부족한 자격 요건 `matchedRequirements`·`missingRequirements`, 전형 절차 `hiringProcess`, 채용 인원 `openings`, 이 일로 얻는 경력 `careerNote`. 등록하면 충족 요건은 기업 분석의 `fitEvidence`, 부족 요건은 `gaps`로 옮긴다. 다시 보낸 공고에 이 값이 없으면 기존 값을 그대로 둔다. 삭제한 공고와 같은 출처 id나 같은 링크는 409 `DELETED_POSTING`으로 다시 넣지 않는다.
+- `PATCH /api/v1/discovery/postings/:id`: `{hidden?:boolean, tags?:string[]}` 중 하나 이상. 거절 취소 시 거절 이유도 지운다. `tags`는 공고의 태그 전체를 바꾼다(30자, 20개까지, 앞의 `#`은 뗀다). 공고를 추가할 때도 `tags`를 줄 수 있고, 같은 공고를 다시 보내면 태그는 합쳐질 뿐 지워지지 않는다.
+- `POST /api/v1/discovery/postings/:id/decision`: `{decision:'registered'|'rejected', reasons:string[], note:string}`. 등록은 공고보관함에 저장하고 지원 관리에 `관심` 단계 지원 기록을 하나 만든다(이미 있으면 그대로 쓴다). 추천 사유·평가는 공고와 지원 기록에, 회사 정보·공고 항목은 공고의 기업 분석(`companyAnalysis`)에 옮긴다. 응답은 `{posting, job, application}`.
+- `DELETE /api/v1/discovery/postings/:id`: 추천 공고를 지운다. 출처 id와 링크만 남겨 같은 공고가 다시 들어오지 않게 한다. 이미 만든 공고·지원 기록은 지우지 않는다.
 - `POST /api/v1/discovery/postings/:id/save`: 중복 없이 공고보관함에 저장.
 
 ### `GET /api/v1/bootstrap`

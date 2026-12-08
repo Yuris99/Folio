@@ -1,6 +1,6 @@
 import { calculateDeadlineScore, clampScore, getPriorityBreakdown, getPriorityLabel } from './src/priority.ts';
 import { scheduleWorkspace, matchesApplicationTab, applicationStatuses, applicationDeadlineForSort, applicationWaitingPeriod, compareApplicationWaiting, normalizedApplicationStatus, statusClass, daysUntil, processStageGroup } from './src/utils.ts';
-import { dashboardRecommendations, expectedGradeOf, isClosedRecommendation, recommendationLevels, recommendationScoreLabel, matchesRecommendationTab } from './src/recommendations.ts';
+import { dashboardRecommendations, employmentBadge, expectedGradeOf, experienceBadge, isClosedRecommendation, recommendationLevels, recommendationScoreLabel, matchesRecommendationTab, salaryRange } from './src/recommendations.ts';
 
 function assert(condition, message) {
   if (!condition) throw new Error(`Priority test failed: ${message}`);
@@ -22,7 +22,15 @@ assert(matchesRecommendationTab({...posting,hidden:true,closed:true},'거절함'
 assert(!matchesRecommendationTab({...posting,hidden:true},'추천',recommendationNow), 'rejected postings disappear from the queue');
 assert(!matchesRecommendationTab({...posting,hidden:true,suppressed:true},'거절함',recommendationNow), 'rejected linked postings stay excluded from other tabs');
 assert(recommendations[0].id === 'new' && recommendations.length === 8, 'dashboard selection preserves source records');
-assert(recommendationScoreLabel({...posting,recommendation:{reason:'',score:72}}) === '적합도 72', 'a bot or hand-entered score is shown');
+assert(recommendationScoreLabel({...posting,recommendation:{reason:'',score:72}}) === '추천도 72점', 'a bot or hand-entered score is shown');
+const exp = experience => experienceBadge({ experience })?.label ?? null;
+assert(exp('신입') === '신입' && exp('경력 3년 이상') === '경력 3년 이상' && exp('신입·경력 3년 이하') === '신입·경력 3년 이하', 'experience text is read as new or years of experience');
+assert(exp('경력 2~5년') === '경력 2~5년' && exp('경력 무관') === '경력 무관' && exp('3년 이상') === '경력 3년 이상' && exp('') === null, 'ranges, any experience, and missing text');
+assert(experienceBadge({ experience: '확인 필요', facts: { experienceType: '경력', experienceMin: 5 } }).label === '경력 5년 이상', 'recommender values come before the text');
+const emp = (title, facts) => employmentBadge({ title, experience: '', facts })?.label ?? null;
+assert(emp('[전환형 인턴] 백엔드') === '전환형 인턴' && emp('백엔드 인턴 (정규직 전환)') === '전환형 인턴' && emp('체험형 인턴') === '인턴' && emp('백엔드 (계약직)') === '계약직' && emp('백엔드 개발자') === null, 'employment type is read from the title');
+assert(emp('백엔드 개발자', { employmentType: '정규직' }) === '정규직', 'the recommender value is used when given');
+assert(salaryRange(4800, 5500) === '4,800만~5,500만 원' && salaryRange(4800) === '4,800만 원 이상' && salaryRange(undefined, 12000) === '1억 2,000만 원 이하' && salaryRange() === '', 'pay range reads in 만 원');
 assert(recommendationScoreLabel({...posting,analysis:{score:null,summary:''}}) === '', 'no score means no badge, never zero');
 assert(recommendationLevels({reason:'',careerLevel:5,expectedGrade:'A',workLevel:2}).map(r=>r.label+r.level).join(',') === '커리어 가치5,예상 직무선호도A,근무 조건2', 'filled levels are listed in the priority order');
 assert(expectedGradeOf({reason:'',careerGrade:'B'}) === 'B' && expectedGradeOf({reason:'',expectedGrade:'S',careerGrade:'B'}) === 'S', 'older postings stored the expected grade as careerGrade');

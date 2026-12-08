@@ -355,6 +355,46 @@ export interface PostingRecommendation {
   workLevel?: number;
   score?: number;
   by?: string;
+  // 맞지 않거나 확인할 점. 추천도는 score(0~100점)입니다.
+  concerns?: string;
+}
+// 회사가 어떤 곳인지: 소개, 평점, 급여, 평판 사이트 링크.
+export interface PostingCompanyInfo {
+  summary?: string;
+  industry?: string;
+  size?: string;
+  jobplanetRating?: number;
+  blindRating?: number;
+  jobplanetUrl?: string;
+  blindUrl?: string;
+  homepage?: string;
+}
+// 1~5 평가 대신 실제 조건: 연봉 범위(만 원), 근무 방식, 합격에 걸리는 요건.
+export interface PostingFacts {
+  experienceType?: '신입' | '경력' | '신입·경력' | '무관';
+  experienceMin?: number;
+  experienceMax?: number;
+  salaryMin?: number;
+  salaryMax?: number;
+  salaryNote?: string;
+  employmentType?: '정규직' | '계약직' | '전환형 인턴' | '인턴' | '기타';
+  employmentNote?: string;
+  workStyle?: string;
+  workHours?: string;
+  workNote?: string;
+  matchedRequirements?: string[];
+  missingRequirements?: string[];
+  hiringProcess?: string[];
+  openings?: string;
+  careerNote?: string;
+}
+// 공고에 적힌 내용을 항목별로 나눈 것.
+export interface PostingDetails {
+  duties?: string[];
+  requirements?: string[];
+  preferred?: string[];
+  techStack?: string[];
+  benefits?: string[];
 }
 export interface DiscoveredJob {
   id: string;
@@ -374,7 +414,12 @@ export interface DiscoveredJob {
   hidden: boolean;
   closed: boolean;
   savedJobId?: string;
+  applicationId?: string;
   suppressed?: boolean;
+  companyInfo?: PostingCompanyInfo;
+  details?: PostingDetails;
+  facts?: PostingFacts;
+  tags?: string[];
   matchedKeywords?: string[];
   // Set when the company is on the watch list; watchAlert also needs a watched role keyword in the title.
   watchId?: string;

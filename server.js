@@ -502,7 +502,7 @@ async function api(req,res,url) {
   const discoveryState=discovery.ensureDiscovery(w);
   const watchItems=watch.ensureWatch(w);
   const vaultChanged=ensureCareerVault(w),jobsChanged=dedupeJobs(w);if(vaultChanged||jobsChanged)saveDb();
-  if(method==='GET'&&route==='/api/v1/bootstrap'){if(completePastProcessSteps(w))saveDb();return ok(res,{...w,discovery:{...discoveryState,items:discoveryState.items.map(item=>discovery.postingView(w,item))}});}
+  if(method==='GET'&&route==='/api/v1/bootstrap'){if(completePastProcessSteps(w))saveDb();return ok(res,{...w,discovery:{items:discoveryState.items.map(item=>discovery.postingView(w,item))}});}
   if(method==='GET'&&route==='/api/v1/discovery/status')return ok(res,{items:discoveryState.items.map(item=>discovery.postingView(w,item))});
   if(method==='GET'&&route==='/api/v1/ai-keys')return ok(res,(user.aiKeys||[]).map(aiKeyView));
   const aiKeyMatch=route.match(/^\/api\/v1\/ai-keys\/([^/]+)$/);
@@ -532,18 +532,26 @@ async function api(req,res,url) {
     if(req.headers.origin&&req.headers.origin!==origin(req))return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
     try{
       if(method==='POST'&&route==='/api/v1/discovery/postings'){
-        const result=discovery.mergePosting(discoveryState.items,discovery.newPosting(payload,'manual'));
+        const raw=discovery.newPosting(payload,'manual');
+        if(discovery.isDeletedPosting(discoveryState,raw))return fail(res,409,'삭제한 추천 공고라 다시 넣지 않았습니다.','DELETED_POSTING');
+        const result=discovery.mergePosting(discoveryState.items,raw);
         saveDb();return ok(res,discovery.postingView(w,result.item),result.added?201:200);
       }
       const postingMatch=route.match(/^\/api\/v1\/discovery\/postings\/([^/]+)(?:\/(save|decision))?$/);
       if(postingMatch){
         const item=discoveryState.items.find(x=>x.id===postingMatch[1]);if(!item)return fail(res,404,'추천 공고를 찾을 수 없습니다.','NOT_FOUND');
         if(method==='POST'&&postingMatch[2]==='save'){const job=discovery.savePosting(w,item);saveDb();return ok(res,job);}
-        if(method==='POST'&&postingMatch[2]==='decision'){const job=discovery.decidePosting(w,item,payload);saveDb();return ok(res,{posting:discovery.postingView(w,item),job});}
-        if(method==='PATCH'&&!postingMatch[2]){if(typeof payload.hidden!=='boolean')throw new Error('INVALID_POSTING');item.hidden=payload.hidden;if(!item.hidden&&item.decision?.kind==='rejected')delete item.decision;saveDb();return ok(res,discovery.postingView(w,item));}
+        if(method==='POST'&&postingMatch[2]==='decision'){const {job,application}=discovery.decidePosting(w,item,payload);saveDb();return ok(res,{posting:discovery.postingView(w,item),job,application});}
+        if(method==='DELETE'&&!postingMatch[2]){discovery.deletePosting(discoveryState,item);saveDb();res.writeHead(204);return res.end();}
+        if(method==='PATCH'&&!postingMatch[2]){
+          if(payload.hidden===undefined&&payload.tags===undefined)throw new Error('INVALID_POSTING');
+          if(payload.hidden!==undefined){if(typeof payload.hidden!=='boolean')throw new Error('INVALID_POSTING');item.hidden=payload.hidden;if(!item.hidden&&item.decision?.kind==='rejected')delete item.decision;}
+          if(payload.tags!==undefined)discovery.setTags(item,payload.tags);
+          saveDb();return ok(res,discovery.postingView(w,item));
+        }
       }
     }catch(error){
-      const messages={INVALID_POSTING:'공고 제목, 올바른 URL, 마감일(YYYY-MM-DD), 평가 단계(1~5)를 확인해 주세요.',INVALID_DECISION:'등록 또는 거절을 선택해 주세요.'};
+      const messages={INVALID_POSTING:'공고 제목, 올바른 URL, 마감일(YYYY-MM-DD), 평가 단계(1~5), 평점(0~5), 링크 주소를 확인해 주세요.',INVALID_DECISION:'등록 또는 거절을 선택해 주세요.'};
       return fail(res,400,messages[error.message]||'입력 형식을 확인해 주세요.',error.message);
     }
   }

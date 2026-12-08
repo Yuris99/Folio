@@ -38,17 +38,78 @@ test('dedupe keeps hidden state, recorded reason and different cycles', () => {
   assert.equal(d.mergePosting(items, bot).added, false, 'the same vacancy from a bot merges');
   assert.equal(first.sources.length, 2);
 });
-test('registering saves the job once with its reason and levels; rejection hides it', () => {
+test('registering saves the job and adds one application at 관심; rejection hides it', () => {
   const w = workspace(), state = d.ensureDiscovery(w);
   const a = d.mergePosting(state.items, raw({ recommendation: { reason: '맞음', careerLevel: 5, passLevel: 3 } })).item;
   const b = d.mergePosting(state.items, raw({ title: '영업 담당자', url: 'https://jobs.example.com/sales' })).item;
   assert.throws(() => d.decidePosting(w, b, { decision: 'maybe' }), /INVALID_DECISION/);
-  assert.equal(d.decidePosting(w, b, { decision: 'rejected', reasons: ['직무가 안 맞음', '직무가 안 맞음', ''], note: ' 영업 비중이 높음 ' }), null);
+  assert.deepEqual(d.decidePosting(w, b, { decision: 'rejected', reasons: ['직무가 안 맞음', '직무가 안 맞음', ''], note: ' 영업 비중이 높음 ' }), { job: null, application: null });
   assert.equal(b.hidden, true); assert.deepEqual(b.decision.reasons, ['직무가 안 맞음']); assert.equal(b.decision.note, '영업 비중이 높음');
-  const job = d.decidePosting(w, a, { decision: 'registered', reasons: ['직무가 잘 맞음'] });
+  const { job, application } = d.decidePosting(w, a, { decision: 'registered', reasons: ['직무가 잘 맞음'] });
   assert.equal(job.discoveryPostingId, a.id); assert.equal(a.savedJobId, job.id);
   assert.deepEqual(job.recommendation, { reason: '맞음', careerLevel: 5, passLevel: 3 });
-  assert.equal(d.savePosting(w, a).id, job.id); assert.equal(w.jobs.length, 1); assert.equal(w.applications.length, 0, 'registering never creates an application');
+  assert.equal(application.jobId, job.id); assert.equal(application.status, '관심');
+  assert.equal(application.careerLevel, 5); assert.equal(application.passLevel, 3); assert.equal(application.nextDate, '2099-12-31');
+  assert.equal(application.memo, '직무가 잘 맞음');
+  assert.equal(d.postingView(w, a).applicationId, application.id);
+  assert.equal(d.decidePosting(w, a, { decision: 'registered' }).application.id, application.id, 'registering again never duplicates the application');
+  assert.equal(d.savePosting(w, a).id, job.id); assert.equal(w.jobs.length, 1); assert.equal(w.applications.length, 1);
+});
+test('company facts and posting contents are kept, merged and passed to the saved job', () => {
+  const item = raw({ companyInfo: { summary: '결제 서비스 회사', jobplanetRating: '3.64', blindRating: 3.2, jobplanetUrl: 'https://www.jobplanet.co.kr/companies/1', industry: '' },
+    details: { duties: '- 결제 API 개발\n• 정산 배치 운영', requirements: ['Java 3년', ''], preferred: ['Kafka 경험'], techStack: 'Java, Spring, Kafka' },
+    facts: { salaryMin: 4800, salaryMax: '5500', salaryNote: '잡플래닛 평균', employmentType: '정규직', workStyle: '주 2회 재택', matchedRequirements: ['Java 3년'], missingRequirements: ['Kafka 운영'], hiringProcess: '서류\n코딩 테스트\n면접', openings: '' },
+    recommendation: { reason: '맞음', score: 86, concerns: 'Kotlin 경험 부족' } });
+  assert.deepEqual(item.facts, { salaryMin: 4800, salaryMax: 5500, salaryNote: '잡플래닛 평균', employmentType: '정규직', workStyle: '주 2회 재택', matchedRequirements: ['Java 3년'], missingRequirements: ['Kafka 운영'], hiringProcess: ['서류', '코딩 테스트', '면접'] });
+  const kind = value => raw({ facts: { employmentType: value } }).facts;
+  assert.deepEqual(kind('전환형 인턴'), { employmentType: '전환형 인턴' });
+  assert.deepEqual(kind('인턴 (정규직 전환 가능)'), { employmentType: '전환형 인턴', employmentNote: '인턴 (정규직 전환 가능)' }, 'free text keeps its detail as the note');
+  assert.deepEqual(kind('체험형 인턴 3개월'), { employmentType: '인턴', employmentNote: '체험형 인턴 3개월' });
+  assert.deepEqual(kind('계약직 1년'), { employmentType: '계약직', employmentNote: '계약직 1년' });
+  assert.deepEqual(kind('프리랜서'), { employmentType: '기타', employmentNote: '프리랜서' });
+  assert.throws(() => raw({ facts: { salaryMin: 6000, salaryMax: 5000 } }), /INVALID_POSTING/);
+  assert.deepEqual(raw({ facts: { experienceType: '경력', experienceMin: '3', experienceMax: 5 } }).facts, { experienceType: '경력', experienceMin: 3, experienceMax: 5 });
+  assert.throws(() => raw({ facts: { experienceType: '인턴' } }), /INVALID_POSTING/);
+  assert.throws(() => raw({ facts: { experienceMin: 5, experienceMax: 2 } }), /INVALID_POSTING/);
+  assert.throws(() => raw({ facts: { salaryMin: 4800.5 } }), /INVALID_POSTING/);
+  assert.deepEqual(item.companyInfo, { summary: '결제 서비스 회사', jobplanetRating: 3.6, blindRating: 3.2, jobplanetUrl: 'https://www.jobplanet.co.kr/companies/1' });
+  assert.deepEqual(item.details, { duties: ['결제 API 개발', '정산 배치 운영'], requirements: ['Java 3년'], preferred: ['Kafka 경험'], techStack: ['Java', 'Spring', 'Kafka'] });
+  assert.equal(item.recommendation.score, 86); assert.equal(item.recommendation.concerns, 'Kotlin 경험 부족');
+  assert.throws(() => raw({ companyInfo: { blindRating: 7 } }), /INVALID_POSTING/);
+  assert.throws(() => raw({ companyInfo: { blindUrl: 'javascript:alert(1)' } }), /INVALID_POSTING/);
+  const items = [], first = d.mergePosting(items, item).item;
+  d.mergePosting(items, raw());
+  assert.equal(first.companyInfo.summary, '결제 서비스 회사', 'a re-send without company facts keeps them');
+  const w = workspace(); w.discovery = { items };
+  const job = d.savePosting(w, first);
+  assert.equal(job.companyAnalysis.overview, '결제 서비스 회사');
+  assert.deepEqual(job.companyAnalysis.preferred, ['Kafka 경험']);
+  assert.deepEqual(job.companyAnalysis.fitEvidence, ['Java 3년']);
+  assert.deepEqual(job.companyAnalysis.gaps, ['Kafka 운영', 'Kotlin 경험 부족']);
+  assert.deepEqual(job.companyAnalysis.sources, [{ title: '잡플래닛', url: 'https://www.jobplanet.co.kr/companies/1' }]);
+  assert.deepEqual(job.skills, ['Java', 'Spring', 'Kafka']);
+});
+test('tags are cleaned, kept on re-send and replaced only when set', () => {
+  const item = raw({ tags: ['#재택', '재택', '스타트업', ' ', 'x'.repeat(40)] });
+  assert.deepEqual(item.tags, ['재택', '스타트업', 'x'.repeat(30)]);
+  assert.throws(() => raw({ tags: '재택' }), /INVALID_POSTING/);
+  const items = [], first = d.mergePosting(items, raw({ tags: ['재택'] })).item;
+  d.mergePosting(items, raw({ tags: ['1순위', '재택'] }));
+  assert.deepEqual(first.tags, ['재택', '1순위'], 'a re-send adds tags and never drops the user ones');
+  d.mergePosting(items, raw());
+  assert.deepEqual(first.tags, ['재택', '1순위']);
+  d.setTags(first, ['스타트업']); assert.deepEqual(first.tags, ['스타트업']);
+  d.setTags(first, []); assert.equal(first.tags, undefined);
+  assert.equal(d.mergePosting([], raw()).item.tags, undefined, 'no empty tag list is stored');
+});
+test('a deleted posting is gone and is not added again', () => {
+  const w = workspace(), state = d.ensureDiscovery(w);
+  const item = d.mergePosting(state.items, raw()).item;
+  d.deletePosting(state, item);
+  assert.equal(state.items.length, 0);
+  assert.equal(d.isDeletedPosting(state, raw()), true);
+  assert.equal(d.isDeletedPosting(state, raw({ url: 'https://jobs.example.com/1?utm_source=x', externalId: 'other' })), true, 'the same link counts as the same posting');
+  assert.equal(d.isDeletedPosting(state, raw({ url: 'https://jobs.example.com/other' })), false);
 });
 test('rejected or archived applications suppress the recommendation', () => {
   const w = workspace(), item = d.mergePosting(d.ensureDiscovery(w).items, raw()).item;

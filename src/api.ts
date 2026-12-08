@@ -1,4 +1,4 @@
-import type { WatchCompany, PostingRecommendation, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, ConsultationRecord, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, SupportDocument, TaskItem, User, VaultNote, Workspace } from './types';
+import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, ConsultationRecord, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, SupportDocument, TaskItem, User, VaultNote, Workspace } from './types';
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 const requestTimeoutMs = Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS || 15000);
@@ -49,10 +49,11 @@ export const api = {
   discoveryStatus: () => request<DiscoveryStatus>('/discovery/status'),
   addDiscoveredJob: (payload: NewPostingPayload) => request<DiscoveredJob>('/discovery/postings', json('POST', payload)),
   // Keep the collected identity as a tombstone so the next collection cannot revive it.
-  deleteDiscoveredJob: (id: string) => request<DiscoveredJob>(`/discovery/postings/${id}`, json('PATCH', { hidden: true })),
+  deleteDiscoveredJob: (id: string) => request<void>(`/discovery/postings/${id}`, { method: 'DELETE' }),
+  setDiscoveredJobTags: (id: string, tags: string[]) => request<DiscoveredJob>(`/discovery/postings/${id}`, json('PATCH', { tags })),
   restoreDiscoveredJob: (id: string) => request<DiscoveredJob>(`/discovery/postings/${id}`, json('PATCH', { hidden: false })),
   saveDiscoveredJob: (id: string) => request<Job>(`/discovery/postings/${id}/save`, { method: 'POST' }),
-  decideDiscoveredJob: (id: string, payload: { decision: 'registered' | 'rejected'; reasons: string[]; note: string }) => request<{ posting: DiscoveredJob; job: Job | null }>(`/discovery/postings/${id}/decision`, json('POST', payload)),
+  decideDiscoveredJob: (id: string, payload: { decision: 'registered' | 'rejected'; reasons: string[]; note: string }) => request<{ posting: DiscoveredJob; job: Job | null; application: Application | null }>(`/discovery/postings/${id}/decision`, json('POST', payload)),
   createWatchCompany: (payload: WatchCompanyPayload) => request<WatchCompany>('/watch-companies', json('POST', payload)),
   updateWatchCompany: (id: string, payload: Partial<WatchCompanyPayload>) => request<WatchCompany>(`/watch-companies/${id}`, json('PATCH', payload)),
   deleteWatchCompany: (id: string) => request<void>(`/watch-companies/${id}`, { method: 'DELETE' }),
@@ -113,4 +114,4 @@ export const api = {
 
 export type WatchCompanyPayload = Pick<WatchCompany, 'name' | 'aliases' | 'roles' | 'careersUrl' | 'note'>;
 export interface AiKey { id: string; name: string; prefix: string; createdAt: string; lastUsedAt: string }
-export interface NewPostingPayload { company: string; title: string; url: string; description: string; location: string; experience: string; deadline: string; recommendation: PostingRecommendation }
+export interface NewPostingPayload { company: string; title: string; url: string; description: string; location: string; experience: string; deadline: string; recommendation: PostingRecommendation; companyInfo?: PostingCompanyInfo; details?: PostingDetails; facts?: PostingFacts; tags?: string[] }

@@ -108,6 +108,19 @@ async function json(path, options={}, cookie='') {
     assert.equal(botAdd.response.status,201);
     assert.equal(botAdd.data.data.recommendation.expectedGrade,'A');
     assert.equal(botAdd.data.data.recommendation.careerGrade,undefined,'a recommendation never sets the grade the user decides');
+    const registered=await json(`/api/v1/discovery/postings/${botAdd.data.data.id}/decision`,{method:'POST',body:JSON.stringify({decision:'registered',reasons:['직무가 잘 맞음']})},cookie);
+    assert.equal(registered.data.data.application.status,'관심','registering adds an application at 관심');
+    assert.equal(registered.data.data.posting.applicationId,registered.data.data.application.id);
+    const deletable=await json('/api/v1/discovery/postings',{method:'POST',body:JSON.stringify({company:'지울 회사',title:'지울 공고',url:'https://jobs.example.com/delete-me'})},cookie);
+    const deletedPosting=await json(`/api/v1/discovery/postings/${deletable.data.data.id}`,{method:'DELETE'},cookie);
+    assert.equal(deletedPosting.response.status,204);
+    assert.equal((await json('/api/v1/discovery/status',{},cookie)).data.data.items.some(item=>item.id===deletable.data.data.id),false);
+    const readded=await json('/api/v1/discovery/postings',{method:'POST',body:JSON.stringify({company:'지울 회사',title:'지울 공고',url:'https://jobs.example.com/delete-me'})},cookie);
+    assert.equal(readded.response.status,409,'a deleted posting is not added again');
+    const tagged=await json(`/api/v1/discovery/postings/${botAdd.data.data.id}`,{method:'PATCH',body:JSON.stringify({tags:['재택','#1순위']})},cookie);
+    assert.deepEqual(tagged.data.data.tags,['재택','1순위']);
+    assert.equal(tagged.data.data.hidden,false,'setting tags leaves the rejection state alone');
+    assert.equal((await json(`/api/v1/discovery/postings/${botAdd.data.data.id}`,{method:'PATCH',body:JSON.stringify({})},cookie)).response.status,400);
     assert.equal((await json('/api/v1/bot-token',{method:'POST'},cookie)).response.status,404,'the bot key route is gone');
     const privateDiscovery=await json('/api/v1/discovery/status');
     assert.equal(privateDiscovery.response.status,401);
@@ -298,14 +311,16 @@ async function json(path, options={}, cookie='') {
     assert.equal(recommendation.by,'Claude Code');
     const decided=await callTool('folio_decide_recommendation',{id:recommendation.id,decision:'registered',reasons:['기술 스택']});
     assert.ok(decided.structuredContent.savedJobId);
-    const application=await callTool('folio_save_application',{jobId:decided.structuredContent.savedJobId,status:'지원 준비',expectedGrade:'A',nextProcess:'서류 제출',nextDate:'2099-12-30'});
-    assert.ok(application.structuredContent.id);
+    assert.ok(decided.structuredContent.applicationId,'registering adds the posting to 지원 관리');
+    const application=await callTool('folio_save_application',{id:decided.structuredContent.applicationId,status:'지원 준비',expectedGrade:'A',nextProcess:'서류 제출',nextDate:'2099-12-30'});
+    assert.equal(application.structuredContent.id,decided.structuredContent.applicationId);
     const updatedByMcp=await callTool('folio_save_application',{id:application.structuredContent.id,memo:'MCP로 수정'});
     assert.equal(updatedByMcp.isError,undefined);
     const fullApplication=await callTool('folio_get',{section:'applications',id:application.structuredContent.id});
     assert.equal(fullApplication.structuredContent.memo,'MCP로 수정');
     assert.equal(fullApplication.structuredContent.job.company,'엠씨피랩');
     // Stage advancing: no steps yet, then submitted documents → passed interview → last step → failed elsewhere
+    await callTool('folio_save_application',{id:application.structuredContent.id,processSteps:[]});
     const noSteps=await callTool('folio_advance_application',{id:application.structuredContent.id});
     assert.equal(noSteps.isError,true);
     await callTool('folio_save_application',{id:application.structuredContent.id,processSteps:[{name:'서류 마감',date:'2099-12-30'},{name:'1차 면접',date:'2100-01-05T14:00'},{name:'최종 면접'}]});

@@ -33,8 +33,8 @@ AI마다 키를 따로 만들어 두면 하나만 폐기할 수 있습니다. �
 | `folio_overview` | 진행 중인 지원, 14일 안 마감, 남은 할 일, 다가오는 면접, 결정 대기 추천 공고 수 |
 | `folio_list` / `folio_get` | 지원·공고·추천 공고·관심 기업·할 일·면접·문서·보관함 메모·상담 목록과 상세 |
 | `folio_get_career` | 희망 직무, 요약, 기술, 검증된 커리어 항목 (연락처는 요청할 때만) |
-| `folio_add_recommendations` | 추천 공고 1~50개 넣기 (같은 공고는 갱신) |
-| `folio_decide_recommendation` | 추천 공고 등록·거절 (사용자가 결정했을 때만) |
+| `folio_add_recommendations` | 추천 공고 1~50개 넣기 (같은 공고는 갱신). 회사 소개·평점·잡플래닛/블라인드 링크(`companyInfo`), 고용 형태(정규직·계약직·전환형 인턴·인턴)·신입·경력 구분과 요구 연차·연봉 범위·근무 조건·충족/부족 요건·전형 절차(`facts`), 주요 업무·자격 요건·우대 사항(`details`), 추천도(`score`, 0~100점)·확인할 점·태그(`tags`)도 함께 넣는다 |
+| `folio_decide_recommendation` | 추천 공고 등록·거절 (사용자가 결정했을 때만). 등록하면 지원 관리에 `관심`으로 추가된다 |
 | `folio_save_watch_company` | 관심 기업 추가·수정 (사용자가 원할 때만) |
 | `folio_mark_watch_checked` | 관심 기업 채용 페이지를 확인했다고 기록 |
 | `folio_save_job` | 공고 저장·수정, 기업 분석 |
