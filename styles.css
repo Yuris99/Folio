@@ -3567,3 +3567,157 @@ input, textarea, select { color: var(--text); }
 @media (max-width: 900px) {
   .watch-howto { flex-direction: column; align-items: stretch; }
 }
+
+/* Recommendation cards, reading order: company → title → one key line → label/value facts → reason.
+   Plain text instead of chips, so only the score and pay stand out. */
+.rc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; min-width: 0; }
+.rc-who { display: grid; gap: 3px; min-width: 0; }
+.rc-company { min-width: 0; color: var(--text-2); font-size: 15px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.rc-summary { color: var(--muted); font-size: 13px; line-height: 1.5; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.rc-score { flex: 0 0 auto; display: inline-flex; align-items: baseline; gap: 2px; color: var(--text); line-height: 1; white-space: nowrap; }
+.rc-score small { color: var(--muted); font-size: 12px; font-weight: 500; }
+.rc-score small:first-child { margin-right: 5px; }
+.rc-score b { font-size: 26px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.rc-score.high b { color: var(--pass-text); }
+.rc-score.low b { color: var(--fail-text); }
+.rc .rc-title, .discovery-card .rc-title { margin: 12px 0 8px; color: var(--text); font-size: 19px; font-weight: 700; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }
+.rc-key { display: block; margin: 0; color: var(--text-2); font-size: 15px; line-height: 1.6; word-break: keep-all; }
+.rc-key > * + *::before { content: '·'; margin: 0 7px; color: var(--faint); font-weight: 400; }
+.rc-key b { color: var(--text); font-weight: 700; }
+.rc-key .rc-emp.contract, .rc-key .rc-emp.intern { color: var(--warning); }
+.rc-key .rc-emp.convert { color: var(--accent-text); }
+.rc-key .rc-unknown { color: var(--faint); }
+.rc-facts { display: grid; gap: 7px; margin: 16px 0 0; }
+.rc-facts > div { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.rc-facts dt { color: var(--muted); font-size: 13px; }
+.rc-facts dd { margin: 0; color: var(--text); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.rc-facts .strong dd { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rc-facts dd small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.rc-reason { margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--line); }
+.rc-label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.rc-reason p { margin: 0; color: var(--text); font-size: 15px; line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.rc-reason.rc-empty { color: var(--muted); font-size: 14px; line-height: 1.65; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.rc-concern { margin: 10px 0 0; color: var(--text-2); font-size: 14px; line-height: 1.65; }
+.rc-reason .rc-concern { -webkit-line-clamp: 2; color: var(--text-2); font-size: 14px; }
+.rc-concern span { margin-right: 8px; color: var(--warning); font-weight: 700; }
+.rc-tags { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 14px 0 0; }
+.rc-tags span { color: var(--accent-text); font-size: 13px; font-weight: 600; }
+.rc-source { margin-top: auto; padding-top: 16px; color: var(--faint); font-size: 12px; }
+.discovery-card .discovery-card-main.rc { padding: 22px 22px 18px; }
+
+/* Home: the same card, shorter: no ratings or work rows, reason in two lines. */
+.home-recommendation-item { background: var(--panel); border-color: var(--line); }
+.home-recommendation-item .home-recommendation.rc { padding: 18px 18px 14px; }
+.home-recommendation.rc .rc-title { margin: 10px 0 6px; font-size: 17px; -webkit-line-clamp: 2; }
+.home-recommendation.rc .rc-key { display: block; margin: 0; color: var(--text-2); font-size: 14px; -webkit-line-clamp: unset; }
+.home-recommendation.rc .rc-facts { margin-top: 12px; gap: 5px; }
+.home-recommendation.rc .rc-facts dd { font-size: 14px; }
+.home-recommendation.rc .rc-facts .strong dd { font-size: 15px; }
+.home-recommendation.rc .rc-score b { font-size: 22px; }
+.home-recommendation.rc .rc-home-reason { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 14px; line-height: 1.6; -webkit-line-clamp: 2; }
+.home-recommendation-actions { gap: 6px; padding: 0 14px 14px; }
+.home-recommendation-register { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.home-recommendation-register:hover { border-color: var(--accent); filter: brightness(1.08); }
+
+/* Detail: four large summary numbers, then sections split by lines instead of nested boxes. */
+.posting-overview { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.posting-overview > div { padding: 14px 16px; }
+.posting-overview dt { font-size: 13px; }
+.posting-overview dd { margin-top: 6px; font-size: 20px; }
+.posting-overview dd small { margin-left: 2px; font-size: 13px; }
+.posting-overview dd .rc-key { font-size: 16px; line-height: 1.5; }
+.posting-section { padding: 24px 2px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; }
+.posting-section > h3 { margin-bottom: 14px; font-size: 17px; }
+.posting-section .posting-lead { font-size: 15px; line-height: 1.75; }
+.posting-links b { color: var(--text); font-weight: 700; }
+.posting-links b { margin-left: 5px; } .posting-links a { gap: 2px; }
+
+/* Recommendation list: one wide row per posting so postings compare top to bottom.
+   Columns: score | what the job is | pay and deadline. Color: blue for the main action and a high score, red only for deadlines in 3 days. */
+.rl-list { display: grid; gap: 12px; margin: 18px 0; }
+.rl-item { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.rl-item:hover { border-color: var(--line-strong); }
+.rl-main { display: grid; grid-template-columns: 64px minmax(0, 1fr) minmax(220px, 280px); gap: 4px 24px; align-items: start; width: 100%; padding: 22px 24px 18px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rl-main:hover { background: color-mix(in srgb, var(--overlay-ink, #000) 2%, transparent); }
+.rl-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rl-score { display: grid; justify-items: center; gap: 4px; padding-top: 2px; color: var(--text); line-height: 1; }
+.rl-score b { font-size: 28px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.rl-score small { color: var(--muted); font-size: 12px; }
+.rl-score.high b { color: var(--accent-text); }
+.rl-score.low b, .rl-score.none b { color: var(--faint); font-weight: 600; }
+.rl-body { min-width: 0; }
+.rl-company { margin: 0; color: var(--text-2); font-size: 15px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-company b { font-weight: 600; }
+.rl-summary { margin-left: 8px; color: var(--muted); font-size: 14px; }
+.rl-summary::before { content: '·'; margin-right: 8px; color: var(--faint); }
+.rl-title { margin: 4px 0 6px; color: var(--text); font-size: 19px; font-weight: 700; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }
+.rl-reason { margin: 12px 0 0; color: var(--text-2); font-size: 15px; line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.rl-concern { margin: 6px 0 0; color: var(--text-2); font-size: 14px; line-height: 1.6; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.rl-concern span { margin-right: 8px; color: var(--text); font-weight: 700; }
+.rl-muted { color: var(--muted); }
+.rl-urgent { color: var(--fail-text); font-weight: 700; }
+.rl-main .rc-facts { margin: 2px 0 0; padding-left: 20px; border-left: 1px solid var(--line); gap: 8px; }
+.rl-main .rc-facts > div { grid-template-columns: 34px minmax(0, 1fr); }
+.rl-main .rc-tags { margin-top: 10px; }
+.rl-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 10px 24px 10px 112px; border-top: 1px solid var(--line); background: var(--panel); }
+.rl-actions a, .rl-actions button { display: inline-flex; align-items: center; min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 14px; text-decoration: none; cursor: pointer; }
+.rl-actions a:hover, .rl-actions button:not(:disabled):hover { color: var(--text); text-decoration: underline; }
+.rl-actions button:disabled { opacity: .5; cursor: default; }
+.rl-source { color: var(--faint); font-size: 12px; }
+.rl-decide { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.rl-actions .discovery-delete, .rl-actions .home-recommendation-delete { padding: 0 12px; color: var(--muted); }
+.rl-actions .decision-register, .rl-actions .home-recommendation-register { min-height: 38px; padding: 0 18px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 700; text-decoration: none; }
+.rl-actions .decision-register:hover, .rl-actions .home-recommendation-register:hover { filter: brightness(1.08); color: var(--on-accent); text-decoration: none; }
+
+/* Fewer colors in the shared pieces: kind of job, tags and the concern label in plain text color. */
+.rc-key .rc-emp.contract, .rc-key .rc-emp.intern, .rc-key .rc-emp.convert { color: var(--text); }
+.rc-tags span { color: var(--muted); font-weight: 500; }
+.rc-facts dd { font-size: 15px; }
+
+/* Home: the same row, shorter: no reason, actions at the right end of the row. */
+.home-rl { margin: 0; gap: 8px; }
+.home-rl .rl-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.home-rl .rl-main { grid-template-columns: 52px minmax(0, 1fr) minmax(200px, 250px); padding: 16px 8px 16px 18px; align-items: center; }
+.home-rl .rl-score b { font-size: 24px; }
+.home-rl .rl-title { margin: 2px 0 4px; font-size: 17px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.home-rl .rc-key { font-size: 14px; }
+.home-rl .rc-facts { gap: 4px; }
+.home-rl .rc-facts dd { font-size: 14px; -webkit-line-clamp: 1; }
+.home-rl .rc-facts .strong dd { font-size: 15px; }
+.home-rl-actions { padding: 0 18px 0 8px; border-top: 0; gap: 6px; }
+
+/* Detail: the layout stays; text one step larger and the score tile without a colored fill. */
+.posting-overview .high, .posting-overview .low { border-color: var(--line); background: var(--panel); }
+.posting-overview .high dd { color: var(--accent-text); }
+.posting-overview .low dd { color: var(--muted); }
+.posting-overview dt { font-size: 14px; }
+.posting-overview dd { font-size: 21px; }
+.posting-section > h3 { font-size: 18px; }
+.posting-section .posting-lead { font-size: 16px; }
+.condition-table dt { font-size: 14px; }
+.condition-table dd { font-size: 16px; }
+.condition-table dd small { font-size: 13px; }
+.posting-list h4, .posting-tech h4 { font-size: 14px; }
+.posting-list li { font-size: 15px; line-height: 1.7; }
+.discovery-detail .rc-concern span { color: var(--text); }
+.discovery-detail .discovery-caption { font-size: 13px; }
+
+@media (max-width: 760px) {
+  .rl-main, .home-rl .rl-main { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'body score' 'facts facts'; gap: 14px 16px; padding: 18px 16px 14px; }
+  .rl-main .rl-body { grid-area: body; }
+  .rl-main .rl-score { grid-area: score; }
+  .rl-main .rc-facts { grid-area: facts; padding: 12px 0 0; border-left: 0; border-top: 1px solid var(--line); }
+  .rl-summary { display: none; }
+  .rl-actions { padding: 8px 16px; }
+  .rl-source { display: none; }
+  .home-rl .rl-item { grid-template-columns: minmax(0, 1fr); }
+  .home-rl-actions { justify-content: flex-end; padding: 0 16px 12px; }
+}
+@media (max-width: 760px) {
+  .rl-actions { flex-wrap: nowrap; gap: 12px; }
+  .rl-actions a, .rl-actions button { font-size: 13px; white-space: nowrap; }
+  .rl-decide { gap: 4px; }
+  .rl-actions .discovery-delete, .rl-actions .home-recommendation-delete { padding: 0 8px; }
+  .rl-actions .decision-register, .rl-actions .home-recommendation-register { padding: 0 14px; }
+  .home-rl .rl-title { -webkit-line-clamp: 2; }
+}

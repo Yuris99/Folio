@@ -6,60 +6,61 @@ import { dateLabel } from '../utils';
 const qualityNames = { full: '본문 있음', partial: '본문 짧음 · 원문 확인 필요', image: '이미지 공고 · 원문 확인 필요' };
 const ratingText = (value?: number) => typeof value === 'number' ? value.toFixed(1) : '';
 
-// "추천도 82점" badge, green from 80 and red under 50; nothing shows when the recommender gave no score.
-export function RecommendScoreBadge({ item }: { item: DiscoveredJob }) {
-  const score = recommendationScore(item);
-  if (score < 0) return null;
-  return <span className={`recommend-badge ${scoreTone(score)}`}>추천도 <b>{score}점</b></span>;
-}
-
-// Reputation ratings as small chips; the home widget also puts the pay range first.
-export function ReputationChips({ item, withSalary = false }: { item: DiscoveredJob; withSalary?: boolean }) {
-  const info = item.companyInfo || {}, salary = salaryRange(item.facts?.salaryMin, item.facts?.salaryMax);
-  const rows = [
-    withSalary && salary && { label: '연봉', value: salary },
-    typeof info.jobplanetRating === 'number' && { label: '잡플래닛', value: `★ ${ratingText(info.jobplanetRating)}` },
-    typeof info.blindRating === 'number' && { label: '블라인드', value: `★ ${ratingText(info.blindRating)}` },
-  ].filter(Boolean) as Array<{ label: string; value: string }>;
-  if (!rows.length) return null;
-  return <p className="posting-facts">{rows.map(row => <span key={row.label}><small>{row.label}</small>{row.value}</span>)}</p>;
-}
-
 const workLine = (item: DiscoveredJob) => [item.facts?.employmentNote, item.facts?.workStyle, item.facts?.workHours].filter(Boolean).join(' · ');
-function fitLine(item: DiscoveredJob) {
+// Card building blocks: plain text in a fixed order instead of chips, so the eye goes company → title → key line → facts.
+// The score as one big number with its label under it; a dash keeps the column when there is no score.
+export function ScoreMark({ item }: { item: DiscoveredJob }) {
+  const score = recommendationScore(item);
+  return <span className={`rl-score ${score < 0 ? 'none' : scoreTone(score)}`} aria-label={score < 0 ? '추천도 없음' : `추천도 ${score}점`}><b>{score < 0 ? '–' : score}</b><small>추천도</small></span>;
+}
+
+// "12월 12일 (토) · D-4"; red only in the last 3 days, so red always means "act now".
+export function DeadlineShort({ item }: { item: DiscoveredJob }) {
+  if (!item.deadline) return <span className="rl-muted">{item.alwaysOpen ? '상시 채용' : '확인 필요'}</span>;
+  const end = Date.parse(item.deadline.includes('T') ? item.deadline : `${item.deadline}T23:59:59+09:00`);
+  const days = Math.ceil((end - Date.now()) / 86400000);
+  if (Number.isNaN(end)) return <span>{item.deadline}</span>;
+  if (days < 0) return <span className="rl-muted">{dateLabel(item.deadline)} · 마감됨</span>;
+  return <span className={days <= 3 ? 'rl-urgent' : ''}>{dateLabel(item.deadline)} · {days === 0 ? '오늘 마감' : `D-${days}`}</span>;
+}
+
+// "정규직 · 경력 3년 이상 · 서울 강남구": what kind of job it is, in one readable line.
+export function KeyLine({ item, location = true }: { item: DiscoveredJob; location?: boolean }) {
+  const emp = employmentBadge(item), exp = experienceBadge(item);
+  return <p className="rc-key">
+    {emp && <b className={`rc-emp ${emp.kind}`}>{emp.label}</b>}
+    {exp ? <b>{exp.label}</b> : <span className="rc-unknown">경력 조건 확인 필요</span>}
+    {location && <span>{item.location || '지역 확인 필요'}</span>}
+  </p>;
+}
+
+const ratingLine = (item: DiscoveredJob) => {
+  const info = item.companyInfo || {};
+  return [typeof info.jobplanetRating === 'number' && `잡플래닛 ★${ratingText(info.jobplanetRating)}`, typeof info.blindRating === 'number' && `블라인드 ★${ratingText(info.blindRating)}`].filter(Boolean).join(' · ');
+};
+function shortFit(item: DiscoveredJob) {
   const fit = requirementFit(item), missing = item.facts?.missingRequirements || [];
   if (!fit) return '';
-  return `자격 요건 ${fit.matched}/${fit.total} 충족${missing.length ? ` · 부족: ${missing.slice(0, 2).join(', ')}${missing.length > 2 ? ` 외 ${missing.length - 2}개` : ''}` : ''}`;
+  return `${fit.matched}/${fit.total} 충족${missing.length ? ` · 부족: ${missing.slice(0, 2).join(', ')}${missing.length > 2 ? ` 외 ${missing.length - 2}개` : ''}` : ''}`;
 }
 
-// The real conditions on the card, in place of 1~5 levels: pay range, how it is worked, what passing depends on, what it adds to a career.
-export function ConditionRows({ item }: { item: DiscoveredJob }) {
+// Label → value rows. Pay comes first and in bold; rows without data are left out.
+export function FactList({ item, rows = ['pay', 'deadline', 'rating', 'work', 'fit'] }: { item: DiscoveredJob; rows?: Array<'pay' | 'deadline' | 'rating' | 'work' | 'fit'> }) {
   const facts = item.facts || {};
-  const rows = [
-    { label: '연봉', value: salaryRange(facts.salaryMin, facts.salaryMax), note: facts.salaryNote, strong: true },
-    { label: '근무', value: workLine(item) },
-    { label: '합격', value: fitLine(item) },
-    { label: '커리어', value: facts.careerNote || '' },
-  ].filter(row => row.value);
-  if (!rows.length) return null;
-  return <dl className="condition-rows">{rows.map(row => <div key={row.label} className={row.strong ? 'strong' : ''}><dt>{row.label}</dt><dd>{row.value}{row.note && <small> · {row.note}</small>}</dd></div>)}</dl>;
-}
-
-// "신입" / "경력 3년 이상" chip; colored by kind so new-grad and senior postings separate at a glance.
-export function ExperienceBadge({ item }: { item: DiscoveredJob }) {
-  const badge = experienceBadge(item);
-  return badge ? <span className={`exp-badge ${badge.kind}`}>{badge.label}</span> : <span className="exp-badge unknown">경력 조건 확인 필요</span>;
-}
-
-// 정규직 / 계약직 / 전환형 인턴 / 인턴 chip; nothing when the posting does not say.
-export function EmploymentBadge({ item, showUnknown = false }: { item: DiscoveredJob; showUnknown?: boolean }) {
-  const badge = employmentBadge(item);
-  if (!badge) return showUnknown ? <span className="exp-badge unknown">고용 형태 확인 필요</span> : null;
-  return <span className={`emp-badge ${badge.kind}`}>{badge.label}</span>;
+  const all = {
+    pay: { label: '연봉', value: salaryRange(facts.salaryMin, facts.salaryMax), strong: true },
+    deadline: { label: '마감', value: <DeadlineShort item={item} /> },
+    rating: { label: '평점', value: ratingLine(item) },
+    work: { label: '근무', value: workLine(item) },
+    fit: { label: '자격', value: shortFit(item) },
+  };
+  const list = rows.map(key => all[key]).filter(row => row.value);
+  if (!list.length) return null;
+  return <dl className="rc-facts">{list.map(row => <div key={row.label} className={'strong' in row && row.strong ? 'strong' : ''}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>;
 }
 
 export function TagList({ tags }: { tags?: string[] }) {
-  return tags?.length ? <p className="user-tags">{tags.map(tag => <span key={tag}>#{tag}</span>)}</p> : null;
+  return tags?.length ? <p className="rc-tags">{tags.map(tag => <span key={tag}>#{tag}</span>)}</p> : null;
 }
 
 // Add a tag with Enter or the button, remove with ×. Each change is saved right away by onChange.
@@ -100,25 +101,23 @@ export function RecommendationDetail({ item, actions, notice, sourceLine, tagEdi
     {notice}
     {tagEditor}
     <dl className="posting-overview">
-      <div><dt>채용 구분</dt><dd className="badge-stack"><EmploymentBadge item={item} showUnknown /><ExperienceBadge item={item} /></dd></div>
-      <div className={scoreTone(score)}><dt>추천도</dt><dd>{score >= 0 ? <>{score}점 <small>/ 100</small></> : <span className="posting-missing">없음</span>}</dd></div>
-      {links.map(link => <div key={link.name}><dt>{link.name} 평점</dt><dd>{typeof link.rating === 'number' ? <>★ {ratingText(link.rating)} <small>/ 5</small></> : <a href={link.url} target="_blank" rel="noreferrer">찾아보기 ↗</a>}</dd></div>)}
+      <div className={scoreTone(score)}><dt>추천도</dt><dd>{score >= 0 ? <>{score}<small>점</small></> : <span className="posting-missing">없음</span>}</dd></div>
       <div><dt>연봉</dt><dd>{missing(salary)}</dd></div>
-      <div><dt>자격 요건</dt><dd>{fit ? <>{fit.matched}/{fit.total} <small>충족</small></> : <span className="posting-missing">정보 없음</span>}</dd></div>
-      <div><dt>마감</dt><dd>{deadlineText(item)}</dd></div>
+      <div><dt>채용 구분</dt><dd><KeyLine item={item} location={false} /></dd></div>
+      <div><dt>마감</dt><dd><DeadlineShort item={item} /></dd></div>
     </dl>
 
     <section className="posting-section">
       <h3>어떤 회사인가요</h3>
       <p className="posting-lead">{info.summary || '회사 소개가 아직 없어요. 아래 링크에서 확인해 보세요.'}</p>
       {(info.industry || info.size) && <p className="posting-sub">{[info.industry, info.size].filter(Boolean).join(' · ')}</p>}
-      <p className="posting-links">{links.map(link => <a key={link.name} href={link.url} target="_blank" rel="noreferrer">{link.name}{link.exact ? '' : ' 검색'} ↗</a>)}{info.homepage && <a href={info.homepage} target="_blank" rel="noreferrer">회사 홈페이지 ↗</a>}</p>
+      <p className="posting-links">{links.map(link => <a key={link.name} href={link.url} target="_blank" rel="noreferrer">{link.name}{typeof link.rating === 'number' ? <b> ★{ratingText(link.rating)}</b> : link.exact ? '' : ' 검색'} ↗</a>)}{info.homepage && <a href={info.homepage} target="_blank" rel="noreferrer">회사 홈페이지 ↗</a>}</p>
     </section>
 
     <section className="posting-section">
       <h3>왜 추천했나요</h3>
-      <div className="recommend-reason"><b className="recommend-label">추천 사유</b><p>{reason || '추천 사유가 없습니다.'}</p></div>
-      {item.recommendation?.concerns && <div className="recommend-concerns"><b>확인할 점</b><p>{item.recommendation.concerns}</p></div>}
+      <p className="posting-lead">{reason || '추천 사유가 없습니다.'}</p>
+      {item.recommendation?.concerns && <p className="rc-concern"><span>확인할 점</span>{item.recommendation.concerns}</p>}
       <small className="discovery-caption">{sourceLine} · 추천도는 추천한 쪽의 판단이며 합격 확률이 아닙니다.</small>
     </section>
 
@@ -126,7 +125,7 @@ export function RecommendationDetail({ item, actions, notice, sourceLine, tagEdi
       <h3>조건은 어떤가요</h3>
       <dl className="condition-table">
         <div><dt>연봉</dt><dd>{missing(salary)}{facts.salaryNote && <small>{facts.salaryNote}</small>}</dd></div>
-        <div><dt>고용 형태</dt><dd><EmploymentBadge item={item} showUnknown />{facts.employmentNote && <small>{facts.employmentNote}</small>}</dd></div>
+        <div><dt>고용 형태</dt><dd>{employmentBadge(item)?.label || <span className="posting-missing">정보 없음</span>}{facts.employmentNote && <small>{facts.employmentNote}</small>}</dd></div>
         <div><dt>근무 방식</dt><dd>{missing(facts.workStyle)}</dd></div>
         <div><dt>근무 시간</dt><dd>{missing(facts.workHours)}</dd></div>
         <div><dt>근무 지역</dt><dd>{missing(item.location)}</dd></div>
@@ -137,7 +136,7 @@ export function RecommendationDetail({ item, actions, notice, sourceLine, tagEdi
     <section className="posting-section">
       <h3>붙을 수 있을까요</h3>
       <dl className="condition-table">
-        <div><dt>요구 경력</dt><dd><ExperienceBadge item={item} />{item.experience && <small>공고 표기: {item.experience}</small>}</dd></div>
+        <div><dt>요구 경력</dt><dd>{experienceBadge(item)?.label || <span className="posting-missing">정보 없음</span>}{item.experience && <small>공고 표기: {item.experience}</small>}</dd></div>
         <div><dt>채용 인원</dt><dd>{missing(facts.openings)}</dd></div>
         <div><dt>전형 절차</dt><dd>{facts.hiringProcess?.length ? <span className="hiring-steps">{facts.hiringProcess.map((step, index) => <span key={index}>{index > 0 && <i aria-hidden="true">→</i>}{step}</span>)}</span> : missing()}</dd></div>
       </dl>

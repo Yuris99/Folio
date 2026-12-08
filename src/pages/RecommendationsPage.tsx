@@ -5,7 +5,7 @@ import { DateInput } from '../components/DateInput';
 import { Modal } from '../components/Modal';
 import { PriorityEditor, type PriorityInput } from '../components/PriorityEditor';
 import { RecommendationDecisionModal, type DecisionKind, type DecisionPayload } from '../components/RecommendationDecision';
-import { ConditionRows, deadlineText, EmploymentBadge, ExperienceBadge, RecommendationDetail, RecommendScoreBadge, ReputationChips, TagEditor, TagList } from '../components/RecommendationDetail';
+import { FactList, KeyLine, RecommendationDetail, ScoreMark, TagEditor, TagList } from '../components/RecommendationDetail';
 import { isClosedRecommendation as isClosed, isRegisteredRecommendation as isRegistered, matchesRecommendationTab, recommendationReason, recommendationScore, recommendationTabs as tabs } from '../recommendations';
 import type { Mutation } from '../hooks/useFolio';
 import type { DiscoveredJob, DiscoveryStatus, PostingCompanyInfo, PostingDetails, PostingFacts, View, Workspace } from '../types';
@@ -129,21 +129,24 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
     <div className="discovery-toolbar"><div className="section-tabs discovery-tabs">{tabs.map(value => <button key={value} className={tab === value ? 'active' : ''} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}<small>{eligible.filter(item => matchesRecommendationTab(item, value)).length}</small></button>)}</div><label className="application-search"><span aria-hidden="true">⌕</span><input aria-label="추천 공고 검색" placeholder="회사·직무·사유 검색" value={query} onChange={event => setQuery(event.target.value)} /></label><select aria-label="추천 공고 정렬" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">최근 추가순</option><option value="fit">추천순</option><option value="deadline">마감 임박순</option></select></div>
     {(tabTags.length > 0 || tagFilter) && <div className="tag-filter" role="group" aria-label="태그로 거르기"><span>태그</span>{tagFilter && !tagCounts.has(tagFilter) && <button className="active" aria-pressed onClick={() => setTagFilter('')}>#{tagFilter} 0</button>}{tabTags.map(([tag, count]) => <button key={tag} className={tagFilter === tag ? 'active' : ''} aria-pressed={tagFilter === tag} onClick={() => setTagFilter(tagFilter === tag ? '' : tag)}>#{tag} <small>{count}</small></button>)}{tagFilter && <button className="tag-filter-clear" onClick={() => setTagFilter('')}>× 거르기 해제</button>}</div>}
     <p className="discovery-caption">추천 탭에는 아직 결정하지 않은 진행 중 공고만 보입니다. 이전에 불합격하거나 보관한 공고는 추천에서 제외합니다. 필요 없어진 공고는 삭제하세요.</p>
-    {visible.length ? <div className="discovery-grid">{visible.map(item => { const reason = recommendationReason(item); return <article className="card discovery-card" key={item.id}>
-      <button className="discovery-card-main" onClick={() => setSelectedId(item.id)}>
-        <div className="discovery-card-top"><span className="discovery-company">{item.company || '기업명 확인 필요'}{item.watchId && <span className="watch-star" aria-label="관심 기업"> ★</span>}</span><RecommendScoreBadge item={item} /></div>
-        {item.companyInfo?.summary && <p className="discovery-company-summary">{item.companyInfo.summary}</p>}
-        <h2>{item.title}</h2>
-        <p className="discovery-meta"><EmploymentBadge item={item} /><ExperienceBadge item={item} /><span>{item.location || '지역 확인 필요'}</span><span className="discovery-deadline">{deadlineText(item)}</span></p>
-        <TagList tags={item.tags} />
-        {(isClosed(item) || item.hidden) && <div className="tag-row">{isClosed(item) && <span className="tag discovery-closed">마감됨</span>}{item.hidden && <span className="tag discovery-closed">거절함</span>}</div>}
-        <ReputationChips item={item} />
-        {reason ? <div className="recommend-reason"><b className="recommend-label">추천 사유</b><p>{reason}</p>{item.recommendation?.concerns && <p className="recommend-reason-concern"><b>확인할 점</b> {item.recommendation.concerns}</p>}</div> : <p className="discovery-card-summary">{item.description ? item.description.slice(0, 140) : '원문에서 상세 조건을 확인해 주세요.'}</p>}
-        <ConditionRows item={item} />
-        {item.decision && <DecisionNote item={item} />}<div className="discovery-card-bottom"><small>{sourceLabel(item)} · {timeLabel(item.discoveredAt)} 추가</small><small className="discovery-more">{item.details ? '업무·우대 사항 보기 →' : '자세히 보기 →'}</small></div>
+    {visible.length ? <div className="rl-list">{visible.map(item => { const reason = recommendationReason(item); return <article className="rl-item" key={item.id}>
+      <button className="rl-main" onClick={() => setSelectedId(item.id)}>
+        <ScoreMark item={item} />
+        <div className="rl-body">
+          <p className="rl-company"><b>{item.company || '기업명 확인 필요'}</b>{item.watchId && <span className="watch-star" aria-label="관심 기업"> ★</span>}{item.companyInfo?.summary && <span className="rl-summary">{item.companyInfo.summary}</span>}</p>
+          <h2 className="rl-title">{item.title}</h2>
+          <KeyLine item={item} />
+          {(isClosed(item) || item.hidden) && <div className="tag-row">{isClosed(item) && <span className="tag discovery-closed">마감됨</span>}{item.hidden && <span className="tag discovery-closed">거절함</span>}</div>}
+          {reason ? <p className="rl-reason">{reason}</p> : <p className="rl-reason rl-muted">{item.description ? item.description.slice(0, 140) : '추천 사유가 없어요. 원문에서 조건을 확인해 주세요.'}</p>}
+          {item.recommendation?.concerns && <p className="rl-concern"><span>확인할 점</span>{item.recommendation.concerns}</p>}
+          <TagList tags={item.tags} />
+          {item.decision && <DecisionNote item={item} />}
+        </div>
+        <FactList item={item} rows={['pay', 'deadline', 'rating', 'fit']} />
       </button>
-      <div className="discovery-card-actions"><a href={item.url} target="_blank" rel="noreferrer">원문 ↗</a>{watchAction(item)}<button className="discovery-remove" disabled={busy} aria-label={`${item.company || '회사 미상'} · ${item.title} 삭제`} onClick={() => { setError(''); setDeleting(item); }}>삭제</button>
-        <span className="discovery-card-decide">{decisionActions(item)}</span>
+      <div className="rl-actions"><a href={item.url} target="_blank" rel="noreferrer">원문 ↗</a>{watchAction(item)}<button className="discovery-remove" disabled={busy} aria-label={`${item.company || '회사 미상'} · ${item.title} 삭제`} onClick={() => { setError(''); setDeleting(item); }}>삭제</button>
+        <small className="rl-source">{sourceLabel(item)} · {timeLabel(item.discoveredAt)} 추가</small>
+        <span className="rl-decide">{decisionActions(item)}</span>
       </div>
     </article>; })}</div> : <EmptyState title={tagFilter ? `#${tagFilter} 태그가 붙은 공고가 없습니다.` : query.trim() ? `'${query.trim()}'에 맞는 공고가 없습니다.` : tab === '거절함' ? '거절한 공고가 없습니다.' : tab === '등록함' ? '지원 관리에 추가한 공고가 없습니다.' : tab === '마감됨' ? '마감된 공고가 없습니다.' : '새 추천 공고가 없습니다.'} description={query.trim() ? '검색어를 바꾸거나 지워 보세요.' : tab === '추천' ? '찾은 공고를 추천 사유·평가와 함께 넣으면 이곳에 모입니다.' : '추천 탭에서 공고를 지원 관리에 추가하거나 거절하면 이곳에 모입니다.'} action={tab === '추천' && !query.trim() && <button className="button" onClick={() => setAdding(true)}>+ 공고 추가</button>} />}
 
@@ -215,7 +218,6 @@ function AddPosting({ workspace, busy, error, onClose, onSave }: { workspace: Wo
       <label>근무 지역<input value={draft.location} onChange={set('location')} placeholder="예: 서울 강남" /></label>
       <label>경력 조건<input value={draft.experience} onChange={set('experience')} placeholder="예: 신입·경력 무관" /></label>
       <label>마감일<DateInput type="date" value={draft.deadline} onChange={set('deadline')} /></label>
-      <label>태그 <small>(쉼표로 구분)</small><input value={extra.tags} onChange={setMore('tags')} placeholder="예: 재택, 1순위" /></label>
       <label>추천한 곳 <small>(선택)</small><input value={draft.by} onChange={set('by')} maxLength={60} placeholder="예: 그록봇" /></label>
       <label>태그 <small>(쉼표로 구분)</small><input value={extra.tags} onChange={setMore('tags')} placeholder="예: 재택, 1순위" /></label>
     </div>
