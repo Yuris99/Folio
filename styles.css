@@ -457,12 +457,6 @@ button { color: inherit; }
 .application-card strong { display: block; font-size: 13px; }
 .application-card p { margin: 5px 0 12px; color: var(--muted); font-size: 11px; }
 .application-card select { width: auto; margin: 0; padding: 5px; }
-.doc-layout { display: grid; grid-template-columns: 260px 1fr; gap: 15px; }
-.doc-list button { width: 100%; padding: 12px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); text-align: left; cursor: pointer; }
-.doc-list button.active { border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); }
-.editor-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.editor textarea { width: 100%; min-height: 330px; border: 0; outline: 0; resize: vertical; background: var(--panel); color: var(--text); font-size: 14px; line-height: 1.9; }
-.word-count { color: var(--muted); font-size: 11px; }
 .insight { margin-top: 12px; padding: 11px 13px; border-left: 3px solid var(--accent); background: var(--panel-hover); color: var(--text-2); font-size: 11px; }
 
 /* Interviews */
@@ -505,10 +499,6 @@ input:focus, textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 
   .list-grid { grid-template-columns: 1fr 1fr; }
   .dashboard-grid { grid-template-columns: 1fr; }
   .board { grid-template-columns: repeat(4, 230px); }
-  .doc-layout { grid-template-columns: 1fr; }
-  .doc-list { display: flex; overflow-x: auto; }
-  .doc-list .section-head { display: none; }
-  .doc-list button { min-width: 180px; }
 }
 
 @media (max-width: 680px) {
@@ -554,8 +544,6 @@ input:focus, textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 
   .empty-add { min-height: 120px; }
   .detail-hero { padding: 20px; }
   .detail-hero h2 { font-size: 21px; }
-  .doc-list { padding: 9px; }
-  .editor textarea { min-height: 42vh; }
   .interview-row { grid-template-columns: 70px 1fr; gap: 10px; }
   .interview-actions { grid-column: 1 / -1; justify-content: flex-end; }
   .stats-grid { grid-template-columns: 1fr 1fr; }
@@ -947,10 +935,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .preference-option.grade-S:hover .preference-guide, .preference-option.grade-S:focus-within .preference-guide { transform: translateY(0); }
 .posting-location { display: block; margin-top: 5px; color: var(--accent-strong); font-size: 11px; }
 
-.company-doc-list button { display: grid; grid-template-columns: 38px 1fr; align-items: center; gap: 10px; }
-.company-doc-list .company-logo { width: 36px; height: 36px; }
-.company-doc-list button span:nth-child(2) { min-width: 0; }
-
 .resume-sheet { max-width: 980px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); }
 .resume-header { display: grid; grid-template-columns: 70px 1fr auto; align-items: center; gap: 18px; padding: 27px; border-bottom: 1px solid var(--line); }
 .resume-avatar { width: 66px; height: 66px; display: grid; place-items: center; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); font-size: 25px; font-weight: 700; }
@@ -1073,8 +1057,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .calendar-day b { font-size: 12px; }
   .event { width: 7px; height: 7px; margin: 5px auto 0; padding: 0; border-radius: 50%; font-size: 0; }
   .agenda { margin: 0 17px; }
-  .company-doc-list { display: grid; }
-  .company-doc-list button { min-width: 0; }
 }
 
 @media (max-width: 480px) {
@@ -3306,8 +3288,6 @@ input, textarea, select { color: var(--text); }
 }
 
 /* Document list: company name and document type on their own lines. */
-.doc-list button > span:last-child strong, .doc-list button > span:last-child small { display: block; }
-.doc-list button > span:last-child small { margin-top: 2px; color: var(--muted); font-weight: 500; }
 
 /* Saved jobs: ended states are quiet; blue stays reserved for actions and selection. */
 .job-status.status-불합격, .job-status.status-포기, .job-status.status-마감 { background: var(--panel-2); color: var(--muted); }

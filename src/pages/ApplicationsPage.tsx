@@ -1,7 +1,7 @@
 import { DateInput } from '../components/DateInput';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
-import { EmptyState, PageHead, SupportTabs } from '../components/Common';
+import { EmptyState, PageHead } from '../components/Common';
 import { Modal } from '../components/Modal';
 import { DateTimeInput } from '../components/DateTimeInput';
 import { DeadlineCountdown } from '../components/DeadlineCountdown';
@@ -356,7 +356,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     {calendarWarning && <p className="calendar-sync-state error" role="status">{calendarWarning}</p>}
     {advanced && <p className="calendar-sync-state advance-notice" role="status"><span>{advanced.message}</span><span className="advance-notice-actions"><button type="button" className="text-button" onClick={() => void undoAdvance().catch(() => undefined)}>되돌리기</button><button type="button" className="text-button" onClick={() => setAdvanced(null)} aria-label="알림 닫기">닫기</button></span></p>}
     {rejectId && <Modal title="불합격 사유" kicker="APPLICATION RESULT" onClose={() => { if (!rejectSaving) setRejectId(''); }}><form onSubmit={(event) => { event.preventDefault(); void saveRejection(); }}><label>사유 메모 (선택)<textarea autoFocus rows={5} value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="안내받은 사유나 다음 지원에 참고할 내용을 적어 주세요." /></label><fieldset className="reject-stage"><legend>어느 단계에서 불합격했나요?</legend><div>{rejectStageOptions.map((option) => <label key={option.value || 'none'} className={rejectStage === option.value ? 'active' : ''}><input type="radio" name="rejectStage" checked={rejectStage === option.value} onChange={() => setRejectStage(option.value)} />{option.label}</label>)}</div><small>{rejectStage ? '고른 단계에 불합격, 그 앞 단계에는 합격이 기록돼 통계에 반영돼요.' : '단계별 통과율에는 반영되지 않아요.'}</small></fieldset><p className="empty-note">불합격 탭에만 표시되며 관련 일정과 할 일은 숨겨집니다.</p><div className="modal-actions"><button type="button" className="button ghost" disabled={rejectSaving} onClick={() => setRejectId('')}>취소</button><button className="button primary" disabled={rejectSaving}>{rejectSaving ? '저장 중…' : '불합격으로 저장'}</button></div></form></Modal>}
-    <div className="view-actions"><SupportTabs active="applications" navigate={navigate} /><div className="view-actions-buttons"><button className="button ghost" onClick={() => navigate('jobs')}>공고보관함</button><button className="button primary" onClick={() => open()}><Icon name="plus" size={16} />지원 추가</button></div></div>
+    <div className="view-actions"><strong>지원 현황</strong><div className="view-actions-buttons"><button className="button ghost" onClick={() => navigate('jobs')}>공고보관함</button><button className="button primary" onClick={() => open()}><Icon name="plus" size={16} />지원 추가</button></div></div>
     <section className="app-overview" aria-label="지원 요약">
       <button type="button" className="app-pass-rate" onClick={() => navigate('stats')} title="통계에서 자세히 보기">
         <span className="app-pass-label">서류 합격률</span>

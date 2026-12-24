@@ -6,7 +6,7 @@ import { PageHead } from '../components/Common';
 import type { Mutation } from '../hooks/useFolio';
 
 const configs: Record<ImportKind,{label:string;description:string;icon:string;prompt:string;destination:string}> = {
-  career:{...importPrompts.career,icon:'◇',destination:'커리어'}, applications:{...importPrompts.applications,icon:'▦',destination:'지원 관리'}, 'company-analysis':{...importPrompts['company-analysis'],icon:'◎',destination:'공고·기업 상세'}, interviews:{...importPrompts.interviews,icon:'◉',destination:'면접'}, documents:{...importPrompts.documents,icon:'▤',destination:'지원 문서'}, tasks:{...importPrompts.tasks,icon:'◫',destination:'홈·일정'},
+  career:{...importPrompts.career,icon:'◇',destination:'커리어'}, applications:{...importPrompts.applications,icon:'▦',destination:'지원 관리'}, 'company-analysis':{...importPrompts['company-analysis'],icon:'◎',destination:'공고·기업 상세'}, interviews:{...importPrompts.interviews,icon:'◉',destination:'면접'}, tasks:{...importPrompts.tasks,icon:'◫',destination:'홈·일정'},
 };
 
 export function ImportsPage({ mutate }: { mutate: Mutation }) {

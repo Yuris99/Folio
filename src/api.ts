@@ -1,4 +1,4 @@
-import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, SupportDocument, TaskItem, User, Workspace } from './types';
+import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, TaskItem, User, Workspace } from './types';
 
 // 새 지원에서는 기존 공고의 마감과 URL을 유지하려고 두 필드를 생략할 수 있습니다.
 type CreateApplicationPayload = Omit<ApplicationPayload, 'url' | 'deadline'> & Partial<Pick<ApplicationPayload, 'url' | 'deadline'>>;
@@ -100,9 +100,6 @@ export const api = {
   createInterview: (payload: Omit<Interview, 'id'>) => request<Interview>('/interviews', json('POST', payload)),
   updateInterview: (id: string, payload: Partial<Interview>) => request<Interview>(`/interviews/${id}`, json('PATCH', payload)),
   deleteInterview: (id: string) => request<void>(`/interviews/${id}`, { method: 'DELETE' }),
-  createDocument: (payload: Omit<SupportDocument, 'id'>) => request<SupportDocument>('/documents', json('POST', payload)),
-  saveDocument: (id: string, payload: Partial<SupportDocument>) => request<SupportDocument>(`/documents/${id}`, json('PUT', payload)),
-  generateDocument: (payload: { jobId: string; documentType: string; careerStoryIds: string[] }) => request<SupportDocument>('/ai/documents/generate', json('POST', payload)),
   uploadFile: (payload: { name: string; type: string; data: string }) => request<Attachment>('/files', json('POST', payload)),
   renameFile: (id: string, name: string) => request<Attachment>(`/files/${id}`, json('PATCH', { name })),
   deleteFile: (id: string) => request<void>(`/files/${id}`, { method: 'DELETE' }),

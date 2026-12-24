@@ -5,7 +5,6 @@ import { Layout } from './components/Layout';
 import { useFolio } from './hooks/useFolio';
 import { ApplicationsPage } from './pages/ApplicationsPage';
 import { CalendarPage } from './pages/CalendarPage';
-import { DocumentsPage } from './pages/DocumentsPage';
 import { HomePage } from './pages/HomePage';
 import { InterviewsPage } from './pages/InterviewsPage';
 import { JobsPage } from './pages/JobsPage';
@@ -17,9 +16,9 @@ import { SettingsPage } from './pages/SettingsPage';
 import { WatchPage } from './pages/WatchPage';
 import type { View } from './types';
 
-const views: View[] = ['settings', 'home', 'applications', 'documents', 'calendar', 'career', 'imports', 'jobs', 'recommendations', 'watch', 'interviews', 'stats'];
+const views: View[] = ['settings', 'home', 'applications', 'calendar', 'career', 'imports', 'jobs', 'recommendations', 'watch', 'interviews', 'stats'];
 
-const legacyViews: Record<string, View> = { consultations: 'settings', vault: 'settings', };
+const legacyViews: Record<string, View> = { documents: 'applications', consultations: 'settings', vault: 'settings', };
 function viewFromUrl(): View {
   const value = new URLSearchParams(window.location.search).get('view');
   if (value && Object.hasOwn(legacyViews, value)) return legacyViews[value];
@@ -64,7 +63,6 @@ export default function App() {
     settings: <SettingsPage workspace={folio.workspace} />,
     home: <HomePage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     applications: <ApplicationsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
-    documents: <DocumentsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     calendar: <CalendarPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     career: <ProfilePage workspace={folio.workspace} mutate={folio.mutate} onDeleteAccount={folio.deleteAccount} />,
     imports: <ImportsPage mutate={folio.mutate} />,

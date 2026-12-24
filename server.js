@@ -397,18 +397,6 @@ function localAnalyze(description='') {
   const skills=dictionary.filter(k=>description.toLowerCase().includes(k.toLowerCase()));
   return {skills,responsibilities:[],requirements:skills,preferredQualifications:[],source:'local'};
 }
-function localDocument(workspace,job) {
-  const stories=workspace.stories.slice(0,3);
-  const profileEvidence=[
-    ...(workspace.profile?.experiences||[]).map(item=>[item.company,item.position,item.description,item.achievements].filter(Boolean).join(' · ')),
-    ...(workspace.profile?.projects||[]).map(item=>[item.name,item.role,item.description,item.achievements].filter(Boolean).join(' · '))
-  ].filter(Boolean).slice(0,3);
-  const evidence=stories.length?stories.map(s=>`${s.title} 경험에서 ${s.summary}`):profileEvidence;
-  const content=`${job.company}의 ${job.role} 직무에 지원하며, 사용자 문제를 구체적인 결과로 연결한 경험을 강조하고 싶습니다.\n\n${evidence.join('\n\n')||'내 정보에 경력과 프로젝트를 추가하면 사실 기반 초안을 더 구체적으로 만들 수 있습니다.'}\n\n이 경험을 바탕으로 팀과 함께 측정 가능한 제품 개선을 만들겠습니다.`;
-  return {id:uid(),title:`${job.company} · 맞춤 지원서`,content,citations:stories.map((s,i)=>({sentence:i+2,careerStoryId:s.id})),warnings:evidence.length?[]:['연결할 경력 정보가 부족합니다.'],source:'local'};
-}
-
-
 // ---------- AI keys: the user's own AI agents (Folio MCP or the REST API) act as the user ----------
 // A key works like the signed-in user, except for account, key and connection management.
 const AI_KEY_LIMIT={windowMs:60_000,max:120}, MAX_AI_KEYS=10;
@@ -575,7 +563,7 @@ async function api(req,res,url) {
     }
   }
   if(method==='POST'&&route==='/api/v1/chat-import'){
-    const kinds=new Set(['applications','company-analysis','interviews','documents','tasks']);
+    const kinds=new Set(['applications','company-analysis','interviews','tasks']);
     if(payload?.format!=='folio-chat-import'||payload?.version!==1||!kinds.has(payload?.kind)||!payload.data||typeof payload.data!=='object'||Array.isArray(payload.data))return fail(res,400,'Folio 채팅 가져오기 형식이 올바르지 않습니다.','INVALID_CHAT_IMPORT');
     for(const value of Object.values(payload.data))if(!Array.isArray(value))return fail(res,400,'가져오기 항목은 배열이어야 합니다.','INVALID_CHAT_IMPORT_LIST');
     const clean=(value,max=10000)=>String(value??'').trim().slice(0,max);
@@ -590,7 +578,6 @@ async function api(req,res,url) {
     if(payload.kind==='company-analysis')for(const raw of payload.data.analyses||[]){if(!raw||typeof raw!=='object'||!clean(raw.company))continue;const job=ensureJob(raw.company,raw.role);if(!job)continue;const list=(value,max=100)=>Array.isArray(value)?value.map(x=>clean(x,1000)).filter(Boolean).slice(0,max):[];job.companyAnalysis={overview:clean(raw.overview,20000),products:list(raw.products),industry:clean(raw.industry,500),culture:list(raw.culture),recentTopics:list(raw.recentTopics),roleResponsibilities:list(raw.roleResponsibilities),requirements:list(raw.requirements),preferred:list(raw.preferred),fitEvidence:list(raw.fitEvidence),gaps:list(raw.gaps),interviewTopics:list(raw.interviewTopics),sources:(Array.isArray(raw.sources)?raw.sources:[]).map(source=>({title:clean(source?.title,500),url:clean(source?.url,2000)})).filter(source=>source.title||source.url).slice(0,100),analyzedAt:now()};job.skills=[...new Set([...(job.skills||[]),...job.companyAnalysis.requirements,...job.companyAnalysis.preferred])].slice(0,100);total++;}
     if(payload.kind==='interviews')for(const raw of payload.data.interviews||[]){if(!raw||typeof raw!=='object'||!clean(raw.company))continue;const key=[raw.company,raw.role,raw.date,raw.type].map(x=>clean(x).toLowerCase()).join('|');if(w.interviews.some(item=>[item.company,item.role,item.date,item.type].map(x=>clean(x).toLowerCase()).join('|')===key)){skippedDuplicates++;continue;}w.interviews.push({id:uid(),company:clean(raw.company,200),role:clean(raw.role,200),date:clean(raw.date,50),type:clean(raw.type,100)||'기타',memo:clean(raw.memo,5000),prepared:Math.max(0,Math.min(100,Number(raw.prepared)||0)),createdAt:now()});total++;}
     if(payload.kind==='interviews')w.interviews.sort((a,b)=>a.date.localeCompare(b.date));
-    if(payload.kind==='documents')for(const raw of payload.data.documents||[]){if(!raw||typeof raw!=='object'||!clean(raw.title)||!clean(raw.content))continue;const title=clean(raw.title,300),content=clean(raw.content,50000);if(w.docs.some(item=>clean(item.title).toLowerCase()===title.toLowerCase()&&clean(item.content)===content)){skippedDuplicates++;continue;}const job=clean(raw.company)?ensureJob(raw.company,raw.role):null;w.docs.unshift({id:uid(),title,jobId:job?.id,content,warnings:(Array.isArray(raw.warnings)?raw.warnings:[]).map(x=>clean(x,500)).filter(Boolean),createdAt:now(),updatedAt:now()});total++;}
     if(payload.kind==='tasks')for(const raw of payload.data.tasks||[]){if(!raw||typeof raw!=='object'||!clean(raw.text))continue;const text=clean(raw.text,1000),date=clean(raw.date,50);if(w.tasks.some(item=>clean(item.text).toLowerCase()===text.toLowerCase()&&clean(item.date)===date)){skippedDuplicates++;continue;}w.tasks.unshift({id:uid(),text,date,done:Boolean(raw.done),createdAt:now()});total++;}
     saveDb();return ok(res,{workspace:w,imported:{total,skippedDuplicates}});
   }
@@ -718,11 +705,7 @@ async function api(req,res,url) {
   let match=route.match(/^\/api\/v1\/applications\/([^/]+)$/);
   if(match&&method==='PATCH'){const item=w.applications.find(x=>x.id===match[1]);if(!item)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');for(const key of ['careerLevel','compensationLevel','passLevel','workLevel'])if(payload[key]!==undefined)payload[key]=Math.min(5,Math.max(0,Math.round(Number(payload[key])||0)));for(const [key,min,max] of [['applicationFitScore',0,25],['compensationScore',0,15],['companyScore',0,5],['locationScore',0,10],['processScore',0,10],['priorityAdjustment',-10,10]])if(payload[key]!==undefined)payload[key]=Math.min(max,Math.max(min,Number(payload[key])||0));for(const key of ['careerGrade','expectedGrade'])if(payload[key]!==undefined&&!['S','A','B','C','D'].includes(payload[key]))payload[key]=undefined;if(payload.documentResult!==undefined&&!['합격','불합격'].includes(payload.documentResult))payload.documentResult='';Object.assign(item,payload,{updatedAt:now()});const job=w.jobs.find(j=>j.id===item.jobId);if(job){for(const key of ['company','role','location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';}saveDb();return ok(res,item);}
   if(match&&method==='DELETE'){const index=w.applications.findIndex(x=>x.id===match[1]);if(index<0)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.applications.splice(index,1);w.archivedApplications.unshift({...item,archivedAt:now()});saveDb();res.writeHead(204);return res.end();}
-  if(method==='POST'&&route==='/api/v1/documents'){const item={...payload,id:uid(),createdAt:now(),updatedAt:now()};w.docs.unshift(item);saveDb();return ok(res,item,201);}
-  match=route.match(/^\/api\/v1\/documents\/([^/]+)$/);
-  if(match&&method==='PUT'){const item=w.docs.find(x=>x.id===match[1]);if(!item)return fail(res,404,'문서를 찾을 수 없습니다.','NOT_FOUND');Object.assign(item,payload,{updatedAt:now()});saveDb();return ok(res,item);}
   if(method==='POST'&&route==='/api/v1/ai/jobs/analyze'){let result;try{result=await aiJson('채용 공고를 분석해 JSON만 출력하세요. 키: skills, responsibilities, requirements, preferredQualifications. 모든 값은 문자열 배열이며 원문에 없는 사실을 만들지 마세요.',payload.description||'')}catch(e){console.error(e);result=null}return ok(res,result||localAnalyze(payload.description));}
-  if(method==='POST'&&route==='/api/v1/ai/documents/generate'){const job=w.jobs.find(j=>j.id===payload.jobId);if(!job)return fail(res,404,'공고를 찾을 수 없습니다.','NOT_FOUND');const selected=w.stories.filter(s=>(payload.careerStoryIds||[]).includes(s.id));let result;try{result=await aiJson('사용자가 제공한 사실만 사용해 한국어 자기소개서 초안을 작성하고 JSON만 출력하세요. 키: title, content, citations, warnings. 근거 없는 성과나 수치를 만들지 마세요.',JSON.stringify({job,profile:w.profile,careerStories:selected}))}catch(e){console.error(e);result=null}const item={...(result||localDocument(w,job)),id:uid(),jobId:job.id,createdAt:now(),updatedAt:now()};w.docs.unshift(item);saveDb();return ok(res,item,201);}
   return fail(res,404,'API 경로를 찾을 수 없습니다.','NOT_FOUND');
 }
 

@@ -317,6 +317,8 @@ async function checkApplicationReads(callTool, cookie, userId) {
 
     assert.equal((await json('/api/v1/vault-notes',{method:'POST',body:'{}'},cookie)).response.status,404);
     assert.equal((await json('/api/v1/consultations',{method:'POST',body:'{}'},cookie)).response.status,404);
+    assert.equal((await json('/api/v1/documents',{method:'POST',body:'{}'},cookie)).response.status,404);
+    assert.equal((await json('/api/v1/ai/documents/generate',{method:'POST',body:'{}'},cookie)).response.status,404);
     const interview=await json('/api/v1/interviews',{method:'POST',body:JSON.stringify({company:'테스트 회사',role:'개발자',date:'2026-09-03',type:'기술 면접',memo:'온라인'})},cookie);
     assert.equal(interview.response.status,201);
     const interviewUpdated=await json(`/api/v1/interviews/${interview.data.data.id}`,{method:'PATCH',body:JSON.stringify({memo:'본사 방문'})},cookie);
@@ -328,9 +330,6 @@ async function checkApplicationReads(callTool, cookie, userId) {
     const analysis=await json('/api/v1/ai/jobs/analyze',{method:'POST',body:JSON.stringify({description:'React와 TypeScript 협업 경험'})},cookie);
     assert.deepEqual(analysis.data.data.skills,['React','TypeScript','협업']);
 
-    const document=await json('/api/v1/ai/documents/generate',{method:'POST',body:JSON.stringify({jobId:job.data.data.id,careerStoryIds:[]})},cookie);
-    assert.equal(document.response.status,201);
-    assert.ok(document.data.data.content.length>20);
 
 
     const invalidFile=await json('/api/v1/files',{method:'POST',body:JSON.stringify({name:'fake.pdf',type:'application/pdf',data:`data:application/pdf;base64,${Buffer.from('not-a-pdf').toString('base64')}`})},cookie);
@@ -421,6 +420,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.ok(toolNames.includes('folio_overview')&&toolNames.includes('folio_add_recommendations')&&toolNames.includes('folio_save_application'));
     assert.equal(toolNames.some(item=>/delete/.test(item)),false,'no delete tools');
     assert.ok(!toolNames.includes('folio_save_vault_note'));
+    assert.ok(!toolNames.includes('folio_save_document'));
     const callTool=async(name,args={})=>(await rpc({jsonrpc:'2.0',id:name,method:'tools/call',params:{name,arguments:args}})).data.result;
     const overview=await callTool('folio_overview');
     assert.equal(overview.isError,undefined);
@@ -506,8 +506,6 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.match((await callTool('folio_guide',{topic:'watch'})).structuredContent.guide,/folio_mark_watch_checked/);
     assert.equal((await json(`/api/v1/watch-companies/${watchedByMcp.structuredContent.id}`,{method:'DELETE'},cookie)).response.status,204);
     assert.equal((await json(`/api/v1/watch-companies/${watchedByMcp.structuredContent.id}`,{method:'DELETE'},cookie)).response.status,404);
-    const doc=await callTool('folio_save_document',{title:'엠씨피랩 자기소개서',content:'초안',jobId:decided.structuredContent.savedJobId});
-    assert.ok(doc.structuredContent.id);
     const fact=await callTool('folio_add_career_fact',{category:'project',title:'Folio MCP'});
     assert.equal(fact.structuredContent.status,'review');
     const career=await callTool('folio_get_career');
