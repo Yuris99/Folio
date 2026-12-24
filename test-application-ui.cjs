@@ -446,3 +446,74 @@ test('다른 서류 일정은 실제 값을 보여 주고 마감을 직접 바�
     if (!active) assert.deepEqual(item.processSteps, [step]);
   }
 });
+
+test('서류 날짜 맞추기는 키보드로 미리 보고 취소할 수 있고 저장할 때만 반영', async () => {
+  const deadline = '2099-03-20T18:00', date = '2099-03-01T12:00', name = '서류 마감';
+  const button = () => form().getByRole('button', { name: '서류 단계도 이 날짜로 맞추기' });
+  for (const [width, legacy] of [[1440, false], [390, true]]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const company = '가상하루' + width;
+    const step = { id: 's', name, date, status: '예정', timeTbd: true };
+    await api('applications', { company, role: '기획', deadline, nextProcess: name, nextDate: date,
+      processSteps: legacy ? [] : [step] });
+    await page.goto(origin + '/?view=applications');
+    const edit = card(company).getByLabel('지원 수정');
+    await edit.click();
+    const hint = form().locator('.application-basics [role=status]');
+    assert.match(await hint.innerText(), /2099-03-01/);
+    await form().getByLabel('서류 마감 일시 분', { exact: true }).press('Tab');
+    assert.equal(await button().count(), 1);
+    assert.ok(await button().evaluate(el => el === document.activeElement &&
+      el.getBoundingClientRect().right <= innerWidth && el.getBoundingClientRect().left >= 0 &&
+      el.getBoundingClientRect().height >= 44 && el.scrollWidth <= el.clientWidth));
+    await page.keyboard.press('Enter');
+    assert.match(await hint.innerText(), /2099-03-20 18:00/);
+    assert.equal((await applicationFor(company)).item.nextDate, date);
+    await page.keyboard.press('Space');
+    assert.match(await hint.innerText(), /2099-03-01/);
+    await button().press('Space');
+    await page.keyboard.press('Escape');
+    await edit.click();
+    assert.match(await hint.innerText(), /2099-03-01/);
+    await button().click();
+    await form().locator('summary').filter({ hasText: '상세 전형' }).click();
+    assert.equal(await form().locator('.pstep-when').first().innerText(), '2099-03-20 18:00');
+    await save();
+    const { item } = await applicationFor(company);
+    assert.equal(item.nextDate, deadline);
+    assert.deepEqual(item.processSteps, legacy ? [] : [{ ...step, date: deadline, timeTbd: false, dateTbd: false }]);
+  }
+});
+
+test('연장한 공고에서 자동 완료된 서류를 예정으로 되돌리고 새 마감에 맞춰 저장', async () => {
+  const company = '가상연장', name = '서류 마감', date = '2025-01-10', deadline = '2099-05-05';
+  await api('applications', { company, role: '기획', deadline, nextProcess: name, nextDate: date,
+    processSteps: [{ id: 's', name, status: '예정', date }] });
+  await page.goto(origin + '/?view=applications');
+  await card(company).getByLabel('지원 수정').click();
+  const button = form().getByRole('button', { name: '서류 단계도 이 날짜로 맞추기' });
+  assert.equal(await button.count(), 0);
+  await form().locator('summary').filter({ hasText: '상세 전형' }).click();
+  await form().getByRole('button', { name: /서류 마감 상태 완료/ }).press('Enter');
+  await button.press('Space');
+  assert.equal(await form().locator('.pstep-when').innerText(), deadline);
+  await save();
+  const { item } = await applicationFor(company);
+  assert.equal(item.processSteps[0].status, '예정');
+  assert.equal(item.processSteps[0].date, deadline);
+  assert.equal(item.nextDate, deadline);
+});
+
+test('미정 서류를 공고에 맞춰도 별도로 입력한 면접 날짜는 유지', async () => {
+  const company = '가상면접', deadline = '2099-05-05', nextDate = '2099-06-01';
+  await api('applications', { company, role: '기획', deadline, nextProcess: '면접', nextDate,
+    processSteps: [{ id: 's', name: '서류 마감', status: '예정', dateTbd: true, date: '' }] });
+  await page.goto(origin + '/?view=applications');
+  await card(company).getByLabel('지원 수정').click();
+  await form().getByRole('button', { name: '서류 단계도 이 날짜로 맞추기' }).click();
+  await save();
+  const { item } = await applicationFor(company);
+  assert.equal(item.processSteps[0].date, deadline);
+  assert.equal(item.processSteps[0].dateTbd, false);
+  assert.deepEqual([item.nextProcess, item.next, item.nextDate], ['면접', '면접', nextDate]);
+});

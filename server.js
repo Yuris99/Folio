@@ -110,30 +110,11 @@ function dedupeJobs(workspace){
 
 function completePastProcessSteps(workspace, reference = Date.now()) {
   let changed=false;
-  for(const application of workspace.applications||[]){
-    const steps=application.processSteps;
-    if(!Array.isArray(steps)||!steps.length)continue; // Legacy nextProcess/nextDate are the only record.
-    let completed=false;
-    for(const step of steps){
-      if(!step.date||step.dateTbd||['완료','취소'].includes(step.status))continue;
-      const raw=String(step.date);
-      const target=/^\d{4}-\d{2}-\d{2}$/.test(raw)||step.timeTbd?new Date(`${raw.slice(0,10)}T23:59:59+09:00`):new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw)?raw:`${raw}:00+09:00`);
-      if(!Number.isNaN(target.getTime())&&target.getTime()<reference){step.status='완료';step.updatedAt=now();completed=true;}
-    }
-    if(completed)changed=true;
-    // Repair older summaries only when they still point at a finished step.
-    const previous=application.nextProcess||application.next;
-    const stale=steps.some(step=>['완료','취소'].includes(step.status)&&
-      (previous?step.name===previous:application.nextDate&&step.date===application.nextDate));
-    if(!completed&&!stale)continue;
-    // A failed advance intentionally clears the next step even if later interviews are still planned.
-    if(!previous&&!application.nextDate&&['불합격','탈락','합격','포기','마감'].includes(application.status))continue;
-    const next=steps.find(step=>step.status==='진행 중')||steps.find(step=>step.status==='예정');
-    const name=next?.name||'',date=next?.dateTbd?'':next?.date||'';
-    if(application.nextProcess!==name||application.next!==name||application.nextDate!==date){
-      Object.assign(application,{nextProcess:name,next:name,nextDate:date});
-      changed=true;
-    }
+  for(const application of workspace.applications||[])for(const step of application.processSteps||[]){
+    if(!step.date||step.dateTbd||['완료','취소'].includes(step.status))continue;
+    const raw=String(step.date);
+    const target=/^\d{4}-\d{2}-\d{2}$/.test(raw)||step.timeTbd?new Date(`${raw.slice(0,10)}T23:59:59+09:00`):new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw)?raw:`${raw}:00+09:00`);
+    if(!Number.isNaN(target.getTime())&&target.getTime()<reference){step.status='완료';step.updatedAt=now();changed=true;}
   }
   return changed;
 }

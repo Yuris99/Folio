@@ -27,6 +27,130 @@ async function json(path, options={}, cookie='') {
   return {response,data};
 }
 
+async function checkApplicationReads(callTool, cookie, userId) {
+  const past = '2025-01-10', future = '2099-04-01';
+  const document = { name: '서류 마감', date: past, status: '예정' };
+  const done = { ...document, status: '완료' };
+  const interview = { name: '1차 면접', date: future, status: '예정' };
+  const failed = { name: '1차 면접', date: past, status: '완료', result: '불합격' };
+  const pending = { name: '1차 면접', status: '예정', date: '', dateTbd: true };
+  const aptitude = { ...failed, name: '인적성 검사' };
+  const sameName = { ...done, name: '면접' };
+  const task = { ...pending, name: '과제' };
+  const cancelled = { ...interview, status: '취소' };
+  const stored = id => {
+    const db = JSON.parse(fs.readFileSync(path.join(testDataDir, 'db.json'), 'utf8'));
+    return db.users[userId].workspace.applications.find(item => item.id === id);
+  };
+  const summary = item => [item.nextProcess, item.next, item.nextDate];
+  let checked = 0;
+  const batch = [];
+  async function verify(label, id, expected) {
+    const before = stored(id);
+    const [name, date] = expected || [before.nextProcess, before.nextDate];
+    const detail = (await callTool('folio_get', { section: 'applications', id })).structuredContent;
+    const after = stored(id);
+    assert.deepEqual(summary(after), summary(before), label + ' 상세 조회 뒤 저장값');
+    assert.deepEqual(summary(detail), [name, expected ? name : before.next, date], label + ' 상세');
+    // Only the existing automatic completion may change a step on first read.
+    const steps = before.processSteps.map((step, i) => {
+      if (step.date !== past || step.dateTbd || ['완료', '취소'].includes(step.status)) return step;
+      const updatedAt = after.processSteps[i].updatedAt;
+      assert.ok(updatedAt, label);
+      return { ...step, status: '완료', updatedAt };
+    });
+    assert.deepEqual(after, { ...before, processSteps: steps }, label + ' 자동 완료');
+    assert.deepEqual(detail.processSteps, steps, label);
+    batch.push({ label, id, after, name: name || before.next || '', date });
+  }
+  async function verifyBatch() {
+    const list = (await callTool('folio_list', { section: 'applications' })).structuredContent.items;
+    const active = (await callTool('folio_overview')).structuredContent.activeApplications;
+    const bootstrap = (await json('/api/v1/bootstrap', {}, cookie)).data.data;
+    for (const { label, id, after, name, date } of batch) {
+      for (const rows of [list, active]) {
+        const row = rows.find(item => item.id === id);
+        if (rows === active && after.status === '불합격') assert.equal(row, undefined, label);
+        else assert.deepEqual([row.nextProcess, row.nextDate], [name, date], label + ' 목록·현황');
+      }
+      assert.deepEqual(bootstrap.applications.find(item => item.id === id), after, label + ' 화면 조회');
+      assert.deepEqual(stored(id), after, label + ' 다시 조회한 뒤 저장값');
+      checked++;
+    }
+    batch.length = 0;
+  }
+
+  // Review cases and boundary conditions. Unless specified, display the original name and date.
+  const cases = [
+    ['불합격 뒤 면접', '불합격', aptitude.name, past, [done, aptitude, pending]],
+    ['불합격 날짜 없음', '불합격', failed.name, '', [failed]],
+    ['서류 불합격', '불합격', done.name, past, [done]],
+    ['불합격 자동 완료', '불합격', failed.name, past, [{ ...interview, date: past }]],
+    ['불합격 날짜만', '불합격', '', past, [done, pending]],
+    ['탈락', '탈락', done.name, past, [done, pending]],
+    ...['합격', '결과 대기'].map(status => [status, status, '최종 면접', past, [{ ...done, name: '최종 면접' }]]),
+    ['불합격 자유 문구', '불합격', '미제출로 종료', '', [document]],
+    ['진행 자유 문구', '전형 진행', '처우협의 (확인 필요)', future, [document]],
+    ['배열 밖 면접', '전형 진행', interview.name, future, [document]],
+    ['동명 미정', '전형 진행', '면접', future, [sameName, { ...pending, name: '면접' }]],
+    ['동명 예정', '전형 진행', '면접', future, [sameName, task, { ...interview, name: '면접' }]],
+    ['상시', '전형 진행', document.name, past, [document]],
+    ['자동 완료', '전형 진행', document.name, past, [document, interview], [interview.name, future]],
+    ['새로 불합격 처리', '불합격', interview.name, future,
+      [{ ...interview, status: '완료', result: '불합격' }, { ...pending, name: '2차 면접' }]],
+    ['동명 진행 중', '전형 진행', '면접', past, [sameName, task, { ...pending, name: '면접', status: '진행 중' }]],
+    ['동명 예정 날짜 일치', '전형 진행', '면접', '', [sameName, task, { ...pending, name: '면접' }]],
+    ['완료 아닌 취소', '전형 진행', cancelled.name, future, [cancelled, task]],
+    ['취소만 남음', '전형 진행', done.name, past, [done, cancelled]],
+    ['취소 건너뛰기', '전형 진행', done.name, '', [done, cancelled, task], [task.name, '']],
+    ['진행 중 우선', '전형 진행', done.name, past, [done, interview, { ...task, date: past, status: '진행 중' }], [task.name, '']],
+    ['옛 기록', '전형 진행', done.name, past, []],
+    ['정확한 이름만', '전형 진행', done.name + ' ', past, [done, interview]],
+    ['날짜만 일치', '전형 진행', '', past, [done, interview]],
+    ['종료 뒤 비어 있음', '불합격', '', '', [document, interview]],
+    ...['포기', '마감', '합격', '결과 대기', '처우 협의', '미등록 상태'].map(status =>
+      [status + ' 뒤 예정', status, done.name, past, [done, interview]]),
+    ...['관심', '지원 준비', '작성 중', '서류 준비', '지원 완료', '서류 통과', '면접'].map(status =>
+      [status + ' 뒤 예정', status, done.name, past, [done, interview], [interview.name, future]])
+  ];
+  for (const [company, status, nextProcess, nextDate, processSteps, expected] of cases) {
+    const payload = { company, role: '기획', status, nextProcess, nextDate, processSteps, alwaysOpen: company === '상시' };
+    const { id } = (await json('/api/v1/applications', { method: 'POST', body: JSON.stringify(payload) }, cookie)).data.data;
+    assert.deepEqual(summary(stored(id)), [nextProcess, nextProcess, nextDate], company);
+    await verify(company, id, expected);
+  }
+  await verifyBatch();
+
+  // Writes return what was saved, even when the following read shows a different upcoming step.
+  for (const [company, nextProcess, nextDate, processSteps, expected] of [
+    ['면접 직접 입력', interview.name, future, [document]],
+    ['재면접', interview.name, future, [{ ...done, name: interview.name }, task]],
+    ['저장 직후 자동 완료', document.name, past, [document, interview], [interview.name, future]]
+  ]) {
+    const saved = (await callTool('folio_save_application', { company, role: '기획', status: '전형 진행',
+      nextProcess, nextDate, processSteps })).structuredContent;
+    assert.deepEqual([saved.nextProcess, saved.nextDate], [nextProcess, nextDate], company);
+    assert.deepEqual(summary(stored(saved.id)), [nextProcess, nextProcess, nextDate], company);
+    await verify(company, saved.id, expected);
+  }
+  const created = (await callTool('folio_save_application', { company: '상태만 변경', role: '기획', status: '전형 진행',
+    nextProcess: document.name, nextDate: past, processSteps: [document, interview] })).structuredContent;
+  const closed = (await callTool('folio_save_application', { id: created.id, status: '불합격' })).structuredContent;
+  assert.deepEqual([closed.status, closed.nextProcess, closed.nextDate], ['불합격', document.name, past]);
+  await verify('MCP로 불합격 처리', created.id);
+  for (const result of ['합격', '불합격']) {
+    const { id } = (await callTool('folio_save_application', { company: '단계 넘기기 ' + result,
+      role: '기획', status: '전형 진행', processSteps: [interview, task] })).structuredContent;
+    const advanced = (await callTool('folio_advance_application', { id, result })).structuredContent;
+    const next = result === '합격' ? { name: task.name, date: '' } : null;
+    assert.deepEqual(advanced.next, next);
+    assert.deepEqual(summary(stored(id)), [next?.name || '', next?.name || '', '']);
+    await verify('MCP 단계 넘기기 ' + result, id);
+  }
+  await verifyBatch();
+  console.log('PASS application reads and stored values:', checked);
+}
+
 (async()=>{
   try {
     await ready();
@@ -176,7 +300,7 @@ async function json(path, options={}, cookie='') {
     const completedApplication=completedBootstrap.data.data.applications.find(item=>item.id===applicationId);
     assert.equal(completedApplication.processSteps[0].status,'완료');
     assert.equal(completedApplication.processSteps[1].status,'예정');
-    assert.deepEqual([completedApplication.nextProcess,completedApplication.next,completedApplication.nextDate],['일정 미정 전형','일정 미정 전형','']);
+    assert.deepEqual([completedApplication.nextProcess,completedApplication.next,completedApplication.nextDate],['지원서 작성','지원서 작성','']);
 
     const rejected=await json('/api/v1/applications/'+applicationId,{method:'PATCH',body:JSON.stringify({status:'불합격',rejectionReason:'직무 경험 부족 — 다음 지원 전 보완',memo:'기존 메모 유지'})},cookie);
     assert.equal(rejected.data.data.rejectionReason,'직무 경험 부족 — 다음 지원 전 보완');
@@ -320,32 +444,7 @@ async function json(path, options={}, cookie='') {
     const fullApplication=await callTool('folio_get',{section:'applications',id:application.structuredContent.id});
     assert.equal(fullApplication.structuredContent.memo,'MCP로 수정');
     assert.equal(fullApplication.structuredContent.job.company,'엠씨피랩');
-    // MCP reads use bootstrap too. Completing a step must also move the stored summary.
-    const pastStep={name:'서류 마감',date:'2020-01-01'};
-    const interviewStep={name:'1차 면접',date:'2099-04-01'};
-    const nextCases=[
-      ['자동 완료', [pastStep,interviewStep], '1차 면접','2099-04-01'],
-      ['마지막 단계', [pastStep], '',''],
-      ['취소 건너뛰기', [pastStep,{...interviewStep,status:'취소'},{name:'검사'}], '검사',''],
-      ['진행 중 우선', [pastStep,interviewStep,{name:'과제',status:'진행 중'}], '과제',''],
-      ['기존 완료', [{...pastStep,status:'완료'},interviewStep], '1차 면접','2099-04-01'],
-      ['취소만 남음', [pastStep,{...interviewStep,status:'취소'}], '',''],
-      ['옛 기록', [], '서류 마감','2020-01-01']
-    ];
-    for(const [company,processSteps,name,date] of nextCases){
-      const created=(await callTool('folio_save_application',{company,role:'기획',status:'전형 진행',
-        nextProcess:pastStep.name,nextDate:pastStep.date,processSteps})).structuredContent;
-      const get=async()=>(await callTool('folio_get',{section:'applications',id:created.id})).structuredContent;
-      const record=await get();
-      assert.deepEqual([record.nextProcess,record.next,record.nextDate],[name,name,date],company);
-      assert.deepEqual(record.processSteps.map(s=>s.status),processSteps.map((s,i)=>i===0?'완료':s.status||'예정'),company);
-      assert.deepEqual(await get(),record,'reading again leaves the record unchanged');
-    }
-    const ended=(await callTool('folio_save_application',{company:'종료한 지원',role:'기획',status:'불합격',
-      processSteps:[pastStep,interviewStep]})).structuredContent;
-    const endedRecord=(await callTool('folio_get',{section:'applications',id:ended.id})).structuredContent;
-    assert.equal(endedRecord.processSteps[0].status,'완료');
-    assert.deepEqual([endedRecord.nextProcess,endedRecord.next,endedRecord.nextDate],['','',''],'do not reopen a rejected application');
+    await checkApplicationReads(callTool, cookie, session.data.data.id);
     // Stage advancing: no steps yet, then submitted documents → passed interview → last step → failed elsewhere
     await callTool('folio_save_application',{id:application.structuredContent.id,processSteps:[]});
     const noSteps=await callTool('folio_advance_application',{id:application.structuredContent.id});
