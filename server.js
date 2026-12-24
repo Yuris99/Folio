@@ -139,22 +139,31 @@ function assertDataDirectoryWritable() {
     throw error;
   }
 }
+function hasWorkspace(user) {
+  return user?.workspace != null && typeof user.workspace === 'object' && !Array.isArray(user.workspace);
+}
+const workspaceUnavailable = [503,'작업 공간을 열 수 없습니다. 관리자에게 자료 복구를 요청하세요.','WORKSPACE_UNAVAILABLE'];
+
 function loadDb() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   let raw;
   try {
     raw = fs.readFileSync(DB_FILE, 'utf8');
   } catch (error) {
-    if (error.code === 'ENOENT' && !fs.existsSync(DB_FILE + '.tmp')) return { users:{}, sessions:{} };
-    throw error;
+    if (error.code !== 'ENOENT') throw error;
+    if (fs.existsSync(DB_FILE + '.tmp')) throw new Error('db.json 없이 db.json.tmp만 남았습니다. 두 파일의 위치와 사본을 확인하고 복구한 뒤 시작하세요.');
+    return { users:{}, sessions:{} };
   }
   let parsed;
   try { parsed = JSON.parse(raw); }
   catch { throw new Error('Cannot parse db.json. Restore the data directory before starting.'); }
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
   if (!record(parsed?.users) || !record(parsed.sessions) ||
-      Object.values(parsed.users).some(user => !record(user?.workspace))) {
+      Object.values(parsed.users).some(user => !record(user))) {
     throw new Error('Invalid db.json structure. Refusing to start.');
+  }
+  if (Object.values(parsed.users).some(user => !hasWorkspace(user))) {
+    console.warn('작업 공간이 없는 계정은 자료 복구 전까지 사용할 수 없습니다.');
   }
   return parsed;
 }
@@ -190,7 +199,12 @@ function getUser(req) {
   const user = db.users[session.userId];
   return allowedUser(req, user) ? user : null;
 }
-function requireUser(req, res) { const user=getUser(req); if(!user) fail(res,401,'로그인이 필요합니다.','UNAUTHENTICATED'); return user; }
+function requireUser(req,res) {
+  const user = getUser(req);
+  if (!user) return fail(res,401,'로그인이 필요합니다.','UNAUTHENTICATED');
+  if (!hasWorkspace(user)) return fail(res,...workspaceUnavailable);
+  return user;
+}
 async function body(req) {
   const chunks=[]; let size=0;
   for await (const chunk of req) { size+=chunk.length; if(size>MAX_REQUEST_BYTES) throw new Error('PAYLOAD_TOO_LARGE'); chunks.push(chunk); }
@@ -218,6 +232,7 @@ function createSession(userId) {
   saveDb(); return id;
 }
 function upsertUser(identity, user = Object.values(db.users).find(u => u.providerId === identity.providerId)) {
+  if (user && !hasWorkspace(user)) return null;
   if (!user) { user={ id:uid(), providerId:identity.providerId, name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||'', createdAt:now(), workspace:defaultWorkspace(identity.name,identity.email) }; db.users[user.id]=user; }
   else { Object.assign(user,{ providerId:identity.providerId, name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||user.avatarUrl }); }
   saveDb(); return user;
@@ -231,6 +246,7 @@ async function googleStart(req,res,url) {
   if (demoEnabled) {
     if (!localDemo(req)) return fail(res,403,'데모는 이 PC에서만 사용할 수 있습니다.','LOCAL_ONLY');
     const user=upsertUser({providerId:'local-google-demo',name:'Folio 사용자',email:'demo@folio.local'});
+    if (!user) return fail(res,...workspaceUnavailable);
     const session=createSession(user.id);
     res.writeHead(302,{Location:returnTo,'Set-Cookie':sessionCookie(session)}); return res.end();
   }
@@ -294,6 +310,7 @@ async function googleCallback(req,res,url) {
     return fail(res,403,'기존 로그인 정보와 다릅니다. 관리자에게 허용 이메일 설정을 확인해 달라고 요청하세요.','ACCOUNT_ID_MISMATCH');
   }
   const user=upsertUser({providerId:info.sub,name:info.name||info.email,email:info.email,avatarUrl:info.picture},existing);
+  if (!user) return fail(res,...workspaceUnavailable);
   const session=createSession(user.id);
   res.writeHead(302,{Location:pending.returnTo,'Set-Cookie':sessionCookie(session)}); res.end();
 }
@@ -456,6 +473,7 @@ function aiKeyAuth(req) {
   const hash=value&&tokenHash(value);
   for(const user of Object.values(db.users)){
     const key=hash&&(user.aiKeys||[]).find(item=>item.hash===hash);
+    if (!hasWorkspace(user)) continue;
     if(!key || !allowedUser(req,user))continue;
     const current=Date.now(),hits=(aiKeyHits.get(key.id)||[]).filter(time=>current-time<AI_KEY_LIMIT.windowMs);
     if(hits.length>=AI_KEY_LIMIT.max)return {error:[429,'요청이 너무 많습니다. 1분 뒤에 다시 시도해 주세요.','RATE_LIMITED']};

@@ -7,23 +7,25 @@ const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const crypto = require('node:crypto');
 
-async function fixture(t, source, env = {}) {
+async function fixture(t, source, env = {}, temporary = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-access-'));
   const file = path.join(dir, 'db.json');
-  fs.writeFileSync(file, source);
+  fs.writeFileSync(temporary ? file + '.tmp' : file, source);
   const child = spawn(process.execPath, ['--require', './test-google-stub.cjs', 'server.js'], {
     cwd: __dirname, env: { ...process.env, PORT: '48193', FOLIO_DATA_DIR: dir, FOLIO_TEST: '1',
       NODE_ENV: 'production', APP_ORIGIN: 'http://127.0.0.1:48193', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '',
       FOLIO_ALLOWED_EMAILS: '', FOLIO_DEV_AUTH_BYPASS: '', OPENAI_API_KEY: '', GEMINI_API_KEY: '', ...env }
   });
-  const exited = once(child, 'exit');
+  let errors='';
+  child.stderr.on('data',chunk=>{errors+=chunk;});
+  const exited = once(child, 'close');
   t.after(async () => {
     if (child.exitCode === null) child.kill();
     await exited;
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const ready = await Promise.race([exited.then(() => false), once(child.stdout, 'data').then(([buf]) => String(buf).includes('Folio is running'))]);
-  return { file, ready, child };
+  return { file, ready, child, errors };
 }
 const key = 'folio_' + crypto.randomBytes(32).toString('base64url');
 const workspace = {
@@ -274,4 +276,25 @@ test('MCP 공고 반복 저장, 다른 공고 구별 및 모호한 대상 보호
   const res=await jsonRequestForTool('folio_save_job',{company:'모의',role:'기획',description:'덮어쓰지 않음'});
   assert.equal(res.isError,true);
   assert.deepEqual(jobs(),before);
+});
+
+test('작업 공간이 없는 계정은 격리하고 다른 계정과 자료 보존',async t=>{
+  const db=JSON.parse(database());
+  const broken={id:'missing',email:'legacy@example.org',providerId:'legacy',extra:'보존'};
+  db.users.missing=broken;
+  db.sessions.bad={userId:'missing',expiresAt:'2099-01-01'};
+  const {file,ready}=await fixture(t,JSON.stringify(db));
+  assert.equal(ready,true);
+  assert.equal((await request('bootstrap')).status,200);
+  assert.equal((await request('bootstrap',{Cookie:'folio_session=bad'})).status,503);
+  assert.equal((await jsonRequest('jobs/one',{location:'수도권'})).status,200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')).users.missing,broken);
+});
+
+test('임시 DB만 있으면 원본 그대로 복구 안내',async t=>{
+  const {ready,file,errors}=await fixture(t,'{}',{},true);
+  assert.equal(ready,false);
+  assert.match(errors,/db\.json\.tmp.*복구/);
+  assert.equal(fs.existsSync(file),false);
+  assert.equal(fs.readFileSync(file+'.tmp','utf8'),'{}');
 });
