@@ -154,7 +154,7 @@ test('1. 마감 없는 지원의 공고 편집에서 근무지만 변경해도 �
   assert.deepEqual([job.location, job.deadline, timeDisabled], ['대전', '', true]);
 });
 
-test('2. 공고에서 마감을 지정·이동하면 서류 단계에 반영하고 공고에서 지운 경우 단계 날짜 유지', async () => {
+test('2. 공고에서 마감을 지정·이동·삭제해도 지원 수정 창에서 건드리지 않은 단계 날짜는 유지', async () => {
   const company = '가상바다';
   await addApplication(company);
   const { job } = await applicationFor(company);
@@ -164,6 +164,7 @@ test('2. 공고에서 마감을 지정·이동하면 서류 단계에 반영하�
     await page.request.patch(origin + '/api/v1/jobs/' + job.id, { data: { deadline }, failOnStatusCode: true });
     await page.reload();
     await card(company).getByLabel('지원 수정').click();
+    assert.equal(await form().locator('.application-basics [role=status]').count(), deadline ? 1 : 0);
     await form().locator('[name=location]').fill('서울');
     await save();
     const { job: savedJob, item } = await applicationFor(company);
@@ -171,7 +172,7 @@ test('2. 공고에서 마감을 지정·이동하면 서류 단계에 반영하�
     const [step] = item.processSteps;
     results.push([step.date, Boolean(step.dateTbd), item.nextDate]);
   }
-  assert.deepEqual(results, [[dates[0], false, dates[0]], [dates[1], false, dates[1]], [dates[1], false, dates[1]]]);
+  assert.deepEqual(results, dates.map(() => ['', true, '']));
 });
 
 test('3. 같은 공고로 지원 추가 시 빈 칸은 기존 값 유지, 지원 수정 시 직접 지우기 허용', async () => {
@@ -332,7 +333,7 @@ test('마감 × 단계 × 기록 형식별 저장 결과', async () => {
         const newStep = format === '배열 없음' && !date;
         const hasStep = format === '배열' || newStep;
         const expectedDates = {
-          '근무지': hasStep && deadline && !done ? deadline : date,
+          '근무지': newStep ? deadline : date,
           '상시 해제': date, '상시 설정': '', '삭제': '', '변경': expectedDeadline
         };
         const expected = done || (!hasStep && !nextProcess) ? date : expectedDates[action];
@@ -348,4 +349,100 @@ test('마감 × 단계 × 기록 형식별 저장 결과', async () => {
   }
   assert.equal(index, 70);
   assert.deepEqual(failures, []);
+});
+
+test('옛 상태는 수정 창과 저장 후에도 유지하고 새 지원에는 기본 상태만 제공', async () => {
+  const statuses = ['합격', '포기', '마감', '탈락', '작성 중', '불합격', '지원 준비'];
+  for (const status of statuses) {
+    await api('applications', { company: '기록-' + status + '-회사', role: '기획', status });
+  }
+  await page.goto(origin + '/?view=applications');
+  const results = [];
+  for (const status of statuses) {
+    const company = '기록-' + status + '-회사';
+    await card(company).getByLabel('지원 수정').click();
+    const shown = await form().locator('[name=status]').inputValue();
+    await form().locator('[name=location]').fill('서울');
+    await save();
+    results.push([shown, (await applicationFor(company)).item.status]);
+  }
+  await card('기록-포기-회사').getByLabel('지원 수정').click();
+  await form().locator('[name=status]').selectOption('전형 진행');
+  await save();
+  assert.equal((await applicationFor('기록-포기-회사')).item.status, '전형 진행');
+  await page.getByRole('button', { name: '지원 추가', exact: true }).click();
+  const options = await form().locator('[name=status] option').allTextContents();
+  await page.keyboard.press('Escape');
+  assert.deepEqual(options, ['관심', '지원 준비', '전형 진행', '결과 대기', '불합격']);
+  assert.deepEqual(results, statuses.map(status => [status, status]));
+});
+
+test('로컬 MCP에서 입력한 별도 서류 날짜와 자동 완료 뒤 다음 전형을 화면 수정 후에도 보존', async () => {
+  const { token } = await api('ai-keys', { name: 'UI 통합 검사' });
+  async function tool(name, args) {
+    const response = await page.request.post(origin + '/api/v1/mcp', {
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json, text/event-stream' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+      failOnStatusCode: true, maxRedirects: 0
+    });
+    const { result } = await response.json();
+    assert.ok(result && !result.isError, name);
+    return result.structuredContent;
+  }
+  const records = [];
+  for (const [company, date] of [['가상다람', '2099-06-28'], ['가상푸름', '2020-01-01']]) {
+    const steps = [{ name: '서류 마감', date }, { name: '1차 면접', date: '2099-07-15' }];
+    const { id } = await tool('folio_save_application', { company, role: '기획', status: '전형 진행',
+      deadline: '2099-06-30', nextProcess: steps[0].name, nextDate: date, processSteps: steps });
+    const get = () => tool('folio_get', { section: 'applications', id });
+    const before = await get();
+    await page.goto(origin + '/?view=applications');
+    await card(company).getByLabel('지원 수정').click();
+    await form().locator('[name=location]').fill('대전');
+    await save();
+    const after = await get();
+    const { items: [row] } = await tool('folio_list', { section: 'applications', query: company });
+    assert.equal(after.job.location, '대전');
+    assert.equal(after.job.deadline, '2099-06-30');
+    records.push([before.nextProcess, before.nextDate, row.nextProcess, row.nextDate, after.processSteps[0].date]);
+    assert.deepEqual(after.processSteps.map(step => step.id), before.processSteps.map(step => step.id));
+  }
+  assert.deepEqual(records, [
+    ['서류 마감', '2099-06-28', '서류 마감', '2099-06-28', '2099-06-28'],
+    ['1차 면접', '2099-07-15', '1차 면접', '2099-07-15', '2020-01-01']
+  ]);
+});
+
+test('다른 서류 일정은 실제 값을 보여 주고 마감을 직접 바꿔도 완료·취소 이력을 보존', async () => {
+  const date = '2099-02-20T12:00';
+  const deadline = '2099-03-01T18:00';
+  const name = '서류 마감';
+  for (const status of ['예정', '완료', '취소', '옛 기록']) {
+    const company = '가상정원-' + status;
+    const active = status === '예정' || status === '옛 기록';
+    const step = { id: 's', name, status, date };
+    await api('applications', { company, role: '기획', deadline,
+      processSteps: status === '옛 기록' ? [] : [step], nextProcess: active ? name : '', nextDate: active ? date : '' });
+    await page.goto(origin + '/?view=applications');
+    await card(company).getByLabel('지원 수정').click();
+    const hint = form().locator('.application-basics [role=status]');
+    assert.match(await hint.innerText(), /2099-02-20 12:00/);
+    await form().locator('summary').filter({ hasText: '상세 전형' }).click();
+    const shown = form().locator('.pstep-when').first();
+    assert.equal(await shown.innerText(), '2099-02-20 12:00');
+    if (status === '옛 기록') {
+      await form().getByRole('button', { name: '+ 1차 면접', exact: true }).click();
+    } else {
+      await form().getByLabel('서류 마감 일시 날짜', { exact: true }).fill('2099-03-15');
+      assert.equal(await hint.count(), active ? 0 : 1);
+    }
+    const expected = status === '예정' ? '2099-03-15T18:00' : date;
+    assert.equal(await shown.innerText(), expected.replace('T', ' '));
+    await save();
+    const { job, item } = await applicationFor(company);
+    assert.equal(job.deadline, status === '옛 기록' ? deadline : '2099-03-15T18:00');
+    assert.equal(item.nextDate, active ? expected : '');
+    assert.equal(item.processSteps[0].date, expected);
+    if (!active) assert.deepEqual(item.processSteps, [step]);
+  }
 });

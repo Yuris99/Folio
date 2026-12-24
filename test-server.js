@@ -176,6 +176,7 @@ async function json(path, options={}, cookie='') {
     const completedApplication=completedBootstrap.data.data.applications.find(item=>item.id===applicationId);
     assert.equal(completedApplication.processSteps[0].status,'완료');
     assert.equal(completedApplication.processSteps[1].status,'예정');
+    assert.deepEqual([completedApplication.nextProcess,completedApplication.next,completedApplication.nextDate],['일정 미정 전형','일정 미정 전형','']);
 
     const rejected=await json('/api/v1/applications/'+applicationId,{method:'PATCH',body:JSON.stringify({status:'불합격',rejectionReason:'직무 경험 부족 — 다음 지원 전 보완',memo:'기존 메모 유지'})},cookie);
     assert.equal(rejected.data.data.rejectionReason,'직무 경험 부족 — 다음 지원 전 보완');
@@ -319,6 +320,32 @@ async function json(path, options={}, cookie='') {
     const fullApplication=await callTool('folio_get',{section:'applications',id:application.structuredContent.id});
     assert.equal(fullApplication.structuredContent.memo,'MCP로 수정');
     assert.equal(fullApplication.structuredContent.job.company,'엠씨피랩');
+    // MCP reads use bootstrap too. Completing a step must also move the stored summary.
+    const pastStep={name:'서류 마감',date:'2020-01-01'};
+    const interviewStep={name:'1차 면접',date:'2099-04-01'};
+    const nextCases=[
+      ['자동 완료', [pastStep,interviewStep], '1차 면접','2099-04-01'],
+      ['마지막 단계', [pastStep], '',''],
+      ['취소 건너뛰기', [pastStep,{...interviewStep,status:'취소'},{name:'검사'}], '검사',''],
+      ['진행 중 우선', [pastStep,interviewStep,{name:'과제',status:'진행 중'}], '과제',''],
+      ['기존 완료', [{...pastStep,status:'완료'},interviewStep], '1차 면접','2099-04-01'],
+      ['취소만 남음', [pastStep,{...interviewStep,status:'취소'}], '',''],
+      ['옛 기록', [], '서류 마감','2020-01-01']
+    ];
+    for(const [company,processSteps,name,date] of nextCases){
+      const created=(await callTool('folio_save_application',{company,role:'기획',status:'전형 진행',
+        nextProcess:pastStep.name,nextDate:pastStep.date,processSteps})).structuredContent;
+      const get=async()=>(await callTool('folio_get',{section:'applications',id:created.id})).structuredContent;
+      const record=await get();
+      assert.deepEqual([record.nextProcess,record.next,record.nextDate],[name,name,date],company);
+      assert.deepEqual(record.processSteps.map(s=>s.status),processSteps.map((s,i)=>i===0?'완료':s.status||'예정'),company);
+      assert.deepEqual(await get(),record,'reading again leaves the record unchanged');
+    }
+    const ended=(await callTool('folio_save_application',{company:'종료한 지원',role:'기획',status:'불합격',
+      processSteps:[pastStep,interviewStep]})).structuredContent;
+    const endedRecord=(await callTool('folio_get',{section:'applications',id:ended.id})).structuredContent;
+    assert.equal(endedRecord.processSteps[0].status,'완료');
+    assert.deepEqual([endedRecord.nextProcess,endedRecord.next,endedRecord.nextDate],['','',''],'do not reopen a rejected application');
     // Stage advancing: no steps yet, then submitted documents → passed interview → last step → failed elsewhere
     await callTool('folio_save_application',{id:application.structuredContent.id,processSteps:[]});
     const noSteps=await callTool('folio_advance_application',{id:application.structuredContent.id});
