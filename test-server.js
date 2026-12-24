@@ -92,6 +92,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     ['불합격 자유 문구', '불합격', '미제출로 종료', '', [document]],
     ['진행 자유 문구', '전형 진행', '처우협의 (확인 필요)', future, [document]],
     ['배열 밖 면접', '전형 진행', interview.name, future, [document]],
+    ['날짜 없는 재면접', '전형 진행', '1차 면접', '', [{ ...done, name: '1차 면접' }, task]],
     ['동명 미정', '전형 진행', '면접', future, [sameName, { ...pending, name: '면접' }]],
     ['동명 예정', '전형 진행', '면접', future, [sameName, task, { ...interview, name: '면접' }]],
     ['상시', '전형 진행', document.name, past, [document]],
