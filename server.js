@@ -341,8 +341,14 @@ function scheduleWorkspace(workspace){
 // '서류 마감' 단계는 공고 마감 일정과 같으므로 한 번만 만듭니다. (src/utils.ts duplicatesJobDeadline과 같은 규칙)
 function duplicatesJobDeadline(step,job){return String(step.name||'').trim()==='서류 마감'&&Boolean(job?.deadline)&&String(step.date||'').slice(0,10)===job.deadline.slice(0,10);}
 
+function applicationsForRead(workspace) {
+  const applications = structuredClone(workspace.applications || []);
+  completePastProcessSteps({applications});
+  return applications;
+}
+
 function folioCalendarEvents(workspace){
-  workspace=scheduleWorkspace(workspace);
+  workspace=scheduleWorkspace({...workspace,applications:applicationsForRead(workspace)});
   const result=[],invalid=[],trackedJobIds=new Set((workspace.applications||[]).map(item=>item.jobId));
   const add=(key,summary,description,value)=>{const time=calendarTime(value);if(time)result.push({key,summary,description,...time});else invalid.push(key);};
   for(const job of workspace.jobs||[])if(job.deadline&&trackedJobIds.has(job.id))add(`job:${job.id}`,`[Folio] ${job.company} 지원 마감`,[job.role,job.url].filter(Boolean).join('\n'),job.deadline);
@@ -541,8 +547,7 @@ async function api(req,res,url) {
   if(ensureCareerVault(w))saveDb();
   if(method==='GET'&&route==='/api/v1/bootstrap'){
     // Keep the historical auto-completion view without rewriting the original records.
-    const applications = structuredClone(w.applications || []);
-    completePastProcessSteps({applications});
+    const applications = applicationsForRead(w);
     return ok(res,{...w,applications,discovery:{items:discoveryState.items.map(item=>discovery.postingView(w,item))}});}
   if(method==='GET'&&route==='/api/v1/discovery/status')return ok(res,{items:discoveryState.items.map(item=>discovery.postingView(w,item))});
   if(method==='GET'&&route==='/api/v1/ai-keys')return ok(res,(user.aiKeys||[]).map(aiKeyView));

@@ -192,3 +192,15 @@ test('잘못된 요청 주소와 헤더 및 본문은 400으로 처리', async t
     assert.equal((await request('health')).status,200);
   }
 });
+
+test('캘린더는 지난 전형을 화면처럼 제외하고 저장 원본을 유지',async t=>{
+  const db=JSON.parse(database());
+  db.users.u.googleCalendar={refreshToken:'test',eventIds:{'process:a:step':'past'}};
+  const {file}=await fixture(t,JSON.stringify(db),{GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:'test'});
+  const boot=(await (await request('bootstrap')).json()).data;
+  assert.equal(boot.applications[0].processSteps[0].status,'완료');
+  const result=await jsonRequest('calendar/sync',{},'POST');
+  const {data}=await result.json();
+  assert.deepEqual([data?.removed,data?.total],[1,0]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications,db.users.u.workspace.applications);
+});
