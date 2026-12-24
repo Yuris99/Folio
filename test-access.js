@@ -236,6 +236,8 @@ test('MCP 다음 전형은 화면 순서를 따르고 읽은 값을 저장해도
     const stored=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications.find(a=>a.id===id);
     assert.deepEqual([stored.nextProcess,stored.next,stored.nextDate],['1차 면접','1차 면접','']);
   }
+  const changed=await callTool('folio_save_application',{id:'repeat',nextDate:task.date});
+  assert.equal(changed.nextDate,task.date);
   await callTool('folio_save_application',{id:'repeat',nextProcess:'직접 입력',nextDate:'2099-06-01'});
   const stored=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications[0];
   assert.deepEqual([stored.nextProcess,stored.nextDate],['직접 입력','2099-06-01']);
