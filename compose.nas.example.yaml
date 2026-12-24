@@ -1,0 +1,15 @@
+# Build this checkout. Set FOLIO_DATA_PATH to a new, dedicated directory.
+services:
+  folio:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4173:4173"
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      FOLIO_DATA_DIR: /data
+      PORT: 4173
+      FOLIO_ALLOWED_EMAILS: "${FOLIO_ALLOWED_EMAILS:?Set the allowed Google email list first}"
+    volumes:
+      - "${FOLIO_DATA_PATH:-./nas-data}:/data"
