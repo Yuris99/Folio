@@ -520,6 +520,18 @@ function advanceApplication(item,payload) {
   return {application:item,completed:{name:step.name,result:step.result||''},next:next?{name:next.name,date:next.dateTbd?'':next.date||''}:null};
 }
 
+function matchingJobs(jobs, payload) {
+  const label = value => String(value || '').trim().replace(/\s+/g,' ').toLowerCase();
+  const url = String(payload.url || '').trim();
+  const deadline = payload.alwaysOpen ? '' : String(payload.deadline || '').trim();
+  return jobs.filter(job => {
+    const due = job.alwaysOpen ? '' : String(job.deadline || '').trim();
+    if (url) return String(job.url || '').trim() === url &&
+      ((payload.deadline === undefined && payload.alwaysOpen === undefined) || due === deadline);
+    return label(job.company) === label(payload.company) && label(job.role) === label(payload.role) && due === deadline;
+  });
+}
+
 async function api(req,res,url) {
   const method=req.method, route=url.pathname;
   if(!req.folioUser&&req.headers.authorization){
@@ -726,9 +738,36 @@ async function api(req,res,url) {
     item.updatedAt=now();saveDb();return ok(res,item);
   }
   if(factMatch&&method==='DELETE'){const before=w.careerFacts.length;w.careerFacts=w.careerFacts.filter(x=>x.id!==factMatch[1]);if(before===w.careerFacts.length)return fail(res,404,'커리어 정보를 찾을 수 없습니다.','NOT_FOUND');saveDb();res.writeHead(204);return res.end();}
-  if(method==='POST'&&route==='/api/v1/jobs'){const item={...payload,id:uid(),alwaysOpen:Boolean(payload.alwaysOpen),deadline:payload.alwaysOpen?'':String(payload.deadline||''),createdAt:now()};w.jobs.unshift(item);saveDb();return ok(res,item,201);}
-  const jobMatch=route.match(/^\/api\/v1\/jobs\/([^/]+)$/);
-  if(jobMatch&&method==='PATCH'){const item=w.jobs.find(x=>x.id===jobMatch[1]);if(!item)return fail(res,404,'공고를 찾을 수 없습니다.','NOT_FOUND');for(const key of ['company','role','location','deadline','alwaysOpen','url','notionUrl','description','skills','companyAnalysis','coverImage','attachmentIds'])if(payload[key]!==undefined)item[key]=payload[key];if(item.alwaysOpen)item.deadline='';item.updatedAt=now();saveDb();return ok(res,item);}
+  if (jobWrite) {
+    let item;
+    if (method === 'POST') {
+      if (req.viaKey) {
+        const matches = matchingJobs(w.jobs,payload);
+        if (matches.length > 1) return fail(res,409,'같은 조건의 공고가 여러 개입니다. 공고 ID를 지정해 주세요.','AMBIGUOUS_JOB');
+        item = matches[0];
+        if (item && !payload.url?.trim()) delete payload.url;
+      }
+      if (!item) {
+        const defaults = req.viaKey ? {url:'',description:'',skills:[]} : {};
+        item = {...defaults,...payload,id:uid(),alwaysOpen:Boolean(payload.alwaysOpen),
+          deadline:payload.alwaysOpen ? '' : String(payload.deadline || ''),createdAt:now()};
+        w.jobs.unshift(item);
+        saveDb();
+        return ok(res,item,201);
+      }
+    } else {
+      const id = route.split('/').at(-1);
+      item = w.jobs.find(job => job.id === id);
+      if (!item) return fail(res,404,'공고를 찾을 수 없습니다.','NOT_FOUND');
+    }
+    for (const key of ['company','role','location','deadline','alwaysOpen','url','notionUrl','description','skills','companyAnalysis','coverImage','attachmentIds']) {
+      if (payload[key] !== undefined) item[key] = payload[key];
+    }
+    if (item.alwaysOpen) item.deadline = '';
+    item.updatedAt = now();
+    saveDb();
+    return ok(res,item);
+  }
   if(method==='POST'&&route==='/api/v1/applications'){const same=(a,b)=>String(a||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()===String(b||'').trim().replace(/\s+/g,' ').toLocaleLowerCase(),score=(value,min,max)=>Math.min(max,Math.max(min,Number(value)||0));let job=w.jobs.find(j=>j.id===payload.jobId)||w.jobs.find(j=>same(j.company,payload.company)&&same(j.role,payload.role));if(!job){job={id:uid(),company:String(payload.company||'').trim(),role:String(payload.role||'').trim(),location:payload.location||'',deadline:payload.alwaysOpen?'':payload.deadline||'',alwaysOpen:Boolean(payload.alwaysOpen),url:payload.url||'',notionUrl:payload.notionUrl||'',description:'',skills:[]};w.jobs.unshift(job)}else for(const key of ['location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';const item={id:uid(),jobId:job.id,status:payload.status||'관심',considering:Boolean(payload.considering),careerGrade:['S','A','B','C','D'].includes(payload.careerGrade)?payload.careerGrade:undefined,expectedGrade:['S','A','B','C','D'].includes(payload.expectedGrade)?payload.expectedGrade:undefined,careerLevel:Math.round(score(payload.careerLevel,0,5)),compensationLevel:Math.round(score(payload.compensationLevel,0,5)),passLevel:Math.round(score(payload.passLevel,0,5)),workLevel:Math.round(score(payload.workLevel,0,5)),applicationFitScore:score(payload.applicationFitScore,0,25),compensationScore:score(payload.compensationScore,0,15),companyScore:score(payload.companyScore,0,5),locationScore:score(payload.locationScore,0,10),processScore:score(payload.processScore,0,10),priorityAdjustment:score(payload.priorityAdjustment,-10,10),appliedAt:payload.appliedAt||'',nextProcess:payload.nextProcess||payload.next||'',nextDate:payload.nextDate||'',processSteps:Array.isArray(payload.processSteps)?payload.processSteps:[],next:payload.nextProcess||payload.next||'',memo:payload.memo||'',rejectionReason:String(payload.rejectionReason||''),createdAt:now()};
     // Only a new, minimal browser request gets the starter form. Explicit stages and MCP have their own defaults.
     if (!req.viaKey && !payload.status && !item.processSteps.length && !item.nextProcess && !item.nextDate) {

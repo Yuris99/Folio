@@ -106,12 +106,16 @@ async function login(t, db, identity, allowed = '') {
   return { res, saved:JSON.parse(fs.readFileSync(file,'utf8')) };
 }
 
-async function callTool(name,args = {}) {
+async function jsonRequestForTool(name,args = {}) {
   const res=await fetch('http://127.0.0.1:48193/api/v1/mcp',{
     method:'POST',headers:{...bearer,'Content-Type':'application/json'},
     body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})
   });
-  const {result}=await res.json();
+  return (await res.json()).result;
+}
+
+async function callTool(name,args = {}) {
+  const result=await jsonRequestForTool(name,args);
   assert.ok(result?.structuredContent, result?.content?.[0]?.text);
   return result.structuredContent;
 }
@@ -248,4 +252,26 @@ for (const via of ['화면','MCP']) test(via+'에서 전형을 편집하면 다�
   else await callTool('folio_save_application',{id:'a',processSteps:view});
   const saved=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications[0];
   assert.deepEqual(saved.processSteps,[steps[0],{...steps[1],name:'발표'}]);
+});
+
+test('MCP 공고 반복 저장, 다른 공고 구별 및 모호한 대상 보호',async t=>{
+  const {file}=await fixture(t,database());
+  const jobs=()=>JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.jobs;
+  const save=data=>callTool('folio_save_job',data);
+  const post={company:'가상',role:'연구',url:'https://example.org/a',deadline:'2099-01-01'};
+  const first=await save({...post,description:'원문'});
+  const repeat=await save({...post,location:'수도권'});
+  assert.equal(repeat.id,first.id);
+  assert.equal(jobs().find(j=>j.id===first.id).description,'원문');
+  assert.equal((await save({company:post.company,role:post.role,url:post.url})).id,first.id);
+  assert.notEqual((await save({...post,url:'https://example.org/b'})).id,first.id);
+  assert.notEqual((await save({...post,deadline:'2099-01-02'})).id,first.id);
+  const noUrl={company:'또다른 모의',role:'제작',deadline:'2099-06-01'};
+  const blind=await save(noUrl);
+  assert.equal((await save({...noUrl,company:' 또다른  모의 ',location:'변경'})).id,blind.id);
+  assert.notEqual((await save({...noUrl,deadline:'2099-06-02'})).id,blind.id);
+  const before=jobs();
+  const res=await jsonRequestForTool('folio_save_job',{company:'모의',role:'기획',description:'덮어쓰지 않음'});
+  assert.equal(res.isError,true);
+  assert.deepEqual(jobs(),before);
 });
