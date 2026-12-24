@@ -115,7 +115,8 @@ assert(legacy.levels.pass === 4 && legacy.levels.compensation === 5 && legacy.le
 assert(!('adjustment' in legacy), 'manual adjustment excluded');
 console.log('PASS priority calculation');
 
-assert(!matchesApplicationTab("불합격", "전체"), "rejected applications excluded from all tab");
+assert(matchesApplicationTab("불합격", "전체"), "rejected applications included in all tab");
+assert(matchesApplicationTab("탈락", "전체"), "legacy rejections included in all tab");
 assert(!matchesApplicationTab("탈락", "결과 대기"), "legacy rejection excluded from waiting tab");
 assert(matchesApplicationTab("탈락", "불합격"), "legacy rejection shown in rejection tab");
 assert(matchesApplicationTab("전형 진행", "전체"), "active application remains visible");

@@ -7,10 +7,12 @@ import { Modal } from '../components/Modal';
 import type { Mutation } from '../hooks/useFolio';
 import type { View, Workspace } from '../types';
 import { newWatchPostings } from '../watch';
-import { statsApplications, applicationStats, scheduleWorkspace, dateLabel, daysUntil, duplicatesJobDeadline, normalizedApplicationStatus } from '../utils';
+import { matchesApplicationTab, statsApplications, applicationStats, scheduleWorkspace, dateLabel, daysUntil, duplicatesJobDeadline, normalizedApplicationStatus } from '../utils';
 
 export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
   const workspace = useMemo(() => scheduleWorkspace(fullWorkspace), [fullWorkspace]);
+  // 일정에서는 불합격을 숨겨도 전체 지원 수는 지원 관리와 같습니다.
+  const applicationCount = useMemo(() => fullWorkspace.applications.filter((item) => matchesApplicationTab(item.status, '전체')).length, [fullWorkspace.applications]);
   const [jobOpen, setJobOpen] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState('');
   const [clock, setClock] = useState(new Date());
@@ -50,7 +52,7 @@ export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { works
 
   return <>
     <div className="page-head compact-head"><div><h1>오늘의 지원 현황</h1></div><span className="home-clock"><b>{new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(clock)}</b><small>{new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' }).format(clock)}</small></span></div>
-    {!workspace.applications.length && <div className="onboarding-strip"><div><strong>{hasProfile ? '첫 지원을 등록해 시작하세요.' : '먼저 이력서를 커리어 데이터로 정리하세요.'}</strong><span>{hasProfile ? '회사와 직무, 마감일만 입력하면 됩니다.' : '확인된 데이터는 ChatGPT에서 바로 사용할 수 있습니다.'}</span></div><div>{!hasProfile && <button className="button" onClick={() => navigate('career')}>이력서 정리</button>}<button className="button primary" onClick={() => navigate('applications')}>지원 추가</button></div></div>}
+    {!applicationCount && <div className="onboarding-strip"><div><strong>{hasProfile ? '첫 지원을 등록해 시작하세요.' : '먼저 이력서를 커리어 데이터로 정리하세요.'}</strong><span>{hasProfile ? '회사와 직무, 마감일만 입력하면 됩니다.' : '확인된 데이터는 ChatGPT에서 바로 사용할 수 있습니다.'}</span></div><div>{!hasProfile && <button className="button" onClick={() => navigate('career')}>이력서 정리</button>}<button className="button primary" onClick={() => navigate('applications')}>지원 추가</button></div></div>}
     {!!urgentDeadlines.length && <section className="home-deadline-priority" aria-labelledby="home-deadline-title">
       <div className="home-deadline-heading"><div><h2 id="home-deadline-title">마감 임박 <span>{urgentDeadlines.length}개</span></h2><small>7일 이내 마감하는 지원 공고</small></div><button className="text-button" onClick={openPreparingApplications}>지원 관리 →</button></div>
       <div className="home-deadline-cards">{urgentDeadlines.map(job => {
@@ -66,7 +68,7 @@ export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { works
     </section>}
     <div className="grid stats-grid home-stats">
       <button className="card stat stat-link highlight" onClick={openPreparingApplications}><div className="label">서류 작성 중</div><div className="value">{writing}<span className="unit">건</span></div><span className="stat-arrow">→</span></button>
-      <button className="card stat stat-link" onClick={() => navigate('applications')}><div className="label">전체 지원</div><div className="value">{workspace.applications.length}<span className="unit">건</span></div><span className="stat-arrow">→</span></button>
+      <button className="card stat stat-link" onClick={() => navigate('applications')}><div className="label">전체 지원</div><div className="value">{applicationCount}<span className="unit">건</span></div><span className="stat-arrow">→</span></button>
       <button className="card stat stat-link" onClick={() => navigate('applications')}><div className="label">전형 진행</div><div className="value">{interviews}<span className="unit">건</span></div><span className="stat-arrow">→</span></button>
     </div>
     {stats.submitted > 0 && <button type="button" className="home-record" aria-label="지원 성과, 통계로 이동" onClick={() => navigate('stats')}>

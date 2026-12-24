@@ -1,5 +1,5 @@
 import { DateInput } from '../components/DateInput';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { EmptyState, PageHead, SupportTabs } from '../components/Common';
 import { Modal } from '../components/Modal';
@@ -10,14 +10,21 @@ import { JobLinks } from '../components/JobLinks';
 import { PriorityEditor, type PriorityInput } from '../components/PriorityEditor';
 import { JobWorkspace } from '../components/JobWorkspace';
 import type { Mutation } from '../hooks/useFolio';
-import type { ApplicationPayload, ApplicationProcessStep, DocumentResult, View, Workspace } from '../types';
+import type { ApplicationPayload, ApplicationProcessStep, DocumentResult, Job, View, Workspace } from '../types';
 import { CAREER_GRADES, PRIORITY_CRITERIA, getPriorityBreakdown, priorityLevels, getPriorityLabel, isClosedApplication, priorityClass } from '../priority';
-import { statsApplications, applicationStats, applicationDeadlineForSort, applicationWaitingPeriod, compareApplicationWaiting, currentProcessStep, processStageGroup, processStageGroups, type ProcessStageGroup, isRejected, isSubmitted, matchesApplicationTab, applicationStatuses, dateLabel, dateTimeInputValue, daysUntil, duplicatesJobDeadline, getJob, nextProcesses, normalizedApplicationStatus, statusClass, todayDateTimeInputValue } from '../utils';
+import { statsApplications, applicationStats, applicationDeadlineForSort, applicationWaitingPeriod, compareApplicationWaiting, currentProcessStep, processStageGroup, processStageGroups, type ProcessStageGroup, isRejected, isSubmitted, matchesApplicationTab, applicationStatuses, dateLabel, dateTimeInputValue, daysUntil, duplicatesJobDeadline, getJob, nextProcesses, normalizedApplicationStatus, statusClass } from '../utils';
 
 const STEP_STATUS_CYCLE: ApplicationProcessStep['status'][] = ['예정', '진행 중', '완료'];
 const nextStepStatus = (status: ApplicationProcessStep['status']) => STEP_STATUS_CYCLE[(STEP_STATUS_CYCLE.indexOf(status) + 1) % STEP_STATUS_CYCLE.length];
 const documentResultClass = (result?: DocumentResult) => result === '합격' ? 'pass' : result === '불합격' ? 'fail' : 'pending';
 const processStepClass = (status: ApplicationProcessStep['status']) => ({ '예정': 'planned', '진행 중': 'active', '완료': 'done', '취소': 'cancelled' })[status];
+// POST /applications가 회사·직무로 공고를 찾는 기준과 맞춥니다.
+const jobKey = (text: string) => text.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+
+function retainedValue(value?: string) {
+  return value && <small className="retained-value" title={value} role="status">기존 값 유지 · {value}</small>;
+}
+
 type ApplicationSort = 'recent' | 'priority' | 'grade' | 'deadline' | 'waiting' | 'company';
 
 export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
@@ -46,7 +53,10 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
   const [pinFirst, setPinFirst] = useState(true);
   const [consideringOnly, setConsideringOnly] = useState(false);
   const [workspaceJobId, setWorkspaceJobId] = useState<string | null>(null);
-  const [alwaysOpen, setAlwaysOpen] = useState(false);
+  const [jobDraft, setJobDraft] = useState<Partial<Job>>({});
+  const [appliedAt, setAppliedAt] = useState('');
+  const [memo, setMemo] = useState('');
+  const initial = useRef<{ steps: ApplicationProcessStep[]; priority: PriorityInput } | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [expandedStepId, setExpandedStepId] = useState('');
   const [documentResult, setDocumentResult] = useState<DocumentResult>('');
@@ -55,7 +65,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
   // 서합율: 서류 결과를 기록한 원서 중 합격 비율. 공고보관함으로 옮긴 지원은 뺍니다.
   const docStats = useMemo(() => applicationStats(statsApplications(workspace)), [workspace]);
   const docDecided = docStats.passed + docStats.failed;
-  const statusCounts = useMemo(() => Object.fromEntries(applicationStatuses.map((status) => [status, workspace.applications.filter((item) => normalizedApplicationStatus(item.status) === status).length])), [workspace.applications]);
+  const statusCounts = useMemo(() => Object.fromEntries(['전체', ...applicationStatuses].map((status) => [status, workspace.applications.filter((item) => matchesApplicationTab(item.status, status)).length])), [workspace.applications]);
   const activeFilterCount = [gradeFilter !== '전체', priorityFilter !== '전체', consideringOnly].filter(Boolean).length;
   // 전형 진행은 상태를 늘리지 않고, 지금 단계 이름으로 묶어서 한 번 더 거릅니다.
   const [stageFilter, setStageFilter] = useState<ProcessStageGroup | ''>('');
@@ -64,7 +74,22 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     for (const application of workspace.applications) if (normalizedApplicationStatus(application.status) === '전형 진행') { const group = processStageGroup(application); counts.set(group, (counts.get(group) || 0) + 1); }
     return processStageGroups.filter((group) => counts.get(group)).map((group) => ({ group, count: counts.get(group)! }));
   }, [workspace.applications]);
-  const editingJob = editing ? getJob(workspace, editing) : undefined;
+  const completedCount = processSteps.filter((step) => step.status === '완료').length;
+  const todoCount = processSteps.reduce((count, step) => count + (step.todos?.length || 0), 0);
+  const { company = '', role = '' } = jobDraft;
+  const matchedJob = useMemo(() => {
+    if (editingId || !company.trim() || !role.trim()) return;
+    const companyKey = jobKey(company), roleKey = jobKey(role);
+    return workspace.jobs.find((job) => jobKey(job.company) === companyKey && jobKey(job.role) === roleKey);
+  }, [editingId, company, role, workspace.jobs]);
+  // 추가 창에서만 같은 공고의 값을 기본으로 보여 줍니다. 회사·직무를 바꾸면 이전 공고의 기본값도 빠집니다.
+  const { deadline: deadlineInput = '', location = '', url = '', notionUrl = '', alwaysOpen = false } = { ...matchedJob, ...jobDraft };
+  const deadline = alwaysOpen ? '' : deadlineInput || matchedJob?.deadline || '';
+  const retainedUrl = url.trim() ? undefined : matchedJob?.url;
+  const retainedNotionUrl = notionUrl.trim() ? undefined : matchedJob?.notionUrl;
+  const originalJob = editing && getJob(workspace, editing);
+  // 이미 비어 있던 마감(상시 포함)은 별도로 기록한 전형 날짜를 지우라는 뜻이 아닙니다.
+  const deadlineEdited = deadline !== (originalJob?.deadline || '') || (alwaysOpen && !originalJob?.alwaysOpen);
   const visibleApplications = useMemo(() => workspace.applications.filter((application) => {
     const job = getJob(workspace, application);
     const matchesQuery = `${job.company} ${job.role} ${job.location || ''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
@@ -101,15 +126,24 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     const application = id ? workspace.applications.find((item) => item.id === id) : undefined;
     const legacyStep = application?.nextProcess || application?.next;
     const applicationJob = application ? getJob(workspace, application) : undefined;
-    setProcessSteps(application?.processSteps?.length ? application.processSteps : legacyStep ? [{ id: crypto.randomUUID(), name: legacyStep, date: application?.nextDate || todayDateTimeInputValue(), status: '예정' }] : [{ id: crypto.randomUUID(), name: '서류 마감', date: applicationJob?.deadline || todayDateTimeInputValue(), status: '예정' }]);
-    setAlwaysOpen(Boolean(application && getJob(workspace, application).alwaysOpen));
+    const deadline = applicationJob?.deadline || '';
+    const stepDate = legacyStep ? application?.nextDate || '' : deadline;
+    const steps: ApplicationProcessStep[] = application?.processSteps?.length ? application.processSteps : [
+      { id: crypto.randomUUID(), name: legacyStep || '서류 마감', date: stepDate, dateTbd: !stepDate, status: '예정' }
+    ];
+    setProcessSteps(steps);
+    setJobDraft(applicationJob || {});
+    setAppliedAt(application?.appliedAt || '');
+    setMemo(application?.memo || '');
     setEditStatus(normalizedApplicationStatus(application?.status || '관심'));
     setEditingId(id || null);
     setExpandedStepId('');
     setDocumentResult(application?.documentResult || '');
-    // 예전 숫자 점수는 5단계로 옮겨 보여 주고, 저장하면 새 값으로 기록됩니다.
+    // 예전 점수는 5단계로 표시하되 평가를 직접 바꿀 때만 변환해 저장합니다.
     const levels = application ? priorityLevels(application) : undefined;
-    setPriorityInput({ careerGrade: application?.careerGrade || '', expectedGrade: application?.expectedGrade || '', careerLevel: levels?.career || 0, compensationLevel: levels?.compensation || 0, passLevel: levels?.pass || 0, workLevel: levels?.work || 0 });
+    const priority: PriorityInput = { careerGrade: application?.careerGrade || '', expectedGrade: application?.expectedGrade || '', careerLevel: levels?.career || 0, compensationLevel: levels?.compensation || 0, passLevel: levels?.pass || 0, workLevel: levels?.work || 0 };
+    initial.current = { steps, priority };
+    setPriorityInput(priority);
     setModalOpen(true);
   }
 
@@ -150,23 +184,58 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const deadline = alwaysOpen ? '' : String(data.get('deadline'));
-    const savedSteps = processSteps.filter((step) => step.name.trim()).map((step, index) => ({ ...step, name: step.name.trim(), date: index === 0 && step.name.trim() === '서류 마감' ? deadline : step.date, dateTbd: index === 0 && step.name.trim() === '서류 마감' ? !deadline : step.dateTbd, todos: (step.todos || []).filter((todo) => todo.text.trim()).map((todo) => ({ ...todo, text: todo.text.trim() })) }));
+    const stepsEdited = processSteps !== initial.current?.steps;
+    const noHistory = !editing?.processSteps?.length && !editing?.nextProcess && !editing?.next && !editing?.nextDate;
+    // 전형을 직접 편집한 경우에만 이름과 할 일을 정리합니다.
+    const savedSteps = stepsEdited ? processSteps.filter((step) => step.name.trim()).map((step) => ({
+      ...step, name: step.name.trim(),
+      todos: (step.todos || []).filter((todo) => todo.text.trim()).map((todo) => ({ ...todo, text: todo.text.trim() }))
+    })) : [...processSteps];
+    const first = savedSteps[0];
+    // 이미 끝난 이력은 보존하되 이번에 완료한 단계에는 직접 입력한 마감을 반영합니다.
+    const previous = editing?.processSteps?.[0];
+    const historical = previous && first && previous.id === first.id && previous.status === first.status && ['완료', '취소'].includes(first.status);
+    const linked = first?.name.trim() === '서류 마감' && !historical;
+    // 공고 화면에서 지정·이동한 마감은 따라가되, 빈 마감은 이 창에서 직접 바꿨을 때만 반영합니다.
+    const syncDeadline = linked && (deadlineEdited || Boolean(previous && deadline)) &&
+      (first.date !== deadline || Boolean(first.dateTbd) !== !deadline);
+    if (syncDeadline) savedSteps[0] = { ...first, date: deadline, dateTbd: !deadline };
     const nextStep = savedSteps.find((step) => step.status === '진행 중') || savedSteps.find((step) => step.status === '예정');
-    const payload: ApplicationPayload = {
-      company: String(data.get('company')), role: String(data.get('role')), location: String(data.get('location')), status: String(data.get('status')),
-      considering: data.get('considering') === 'on',
-      careerGrade: priorityInput.careerGrade || undefined,
-      expectedGrade: priorityInput.expectedGrade || undefined,
+    const stepFields = { nextProcess: nextStep?.name || '', nextDate: nextStep?.date || '', processSteps: savedSteps, next: nextStep?.name || '' };
+    const priorityFields = {
+      careerGrade: priorityInput.careerGrade || undefined, expectedGrade: priorityInput.expectedGrade || undefined,
       careerLevel: priorityInput.careerLevel, compensationLevel: priorityInput.compensationLevel, passLevel: priorityInput.passLevel, workLevel: priorityInput.workLevel,
-      // 예전 숫자 점수는 비워서 새 5단계 값만 쓰게 합니다.
-      applicationFitScore: 0, compensationScore: 0, companyScore: 0, locationScore: 0, processScore: 0,
-      appliedAt: String(data.get('appliedAt')), deadline, alwaysOpen,
-      nextProcess: nextStep?.name || '', nextDate: nextStep?.date || '', processSteps: savedSteps,
-      next: nextStep?.name || '', url: String(data.get('url')), notionUrl: String(data.get('notionUrl') || '').trim(), memo: String(data.get('memo')), documentResult: isSubmitted({ id: '', jobId: '', next: '', status: String(data.get('status')) }) ? documentResult : editing?.documentResult || '', rejectionReason: String(data.get('rejectionReason') ?? editing?.rejectionReason ?? '')
+      applicationFitScore: 0, compensationScore: 0, companyScore: 0, locationScore: 0, processScore: 0
     };
-    if (editing) await mutate('지원 수정', () => api.updateApplication(editing.id, payload));
-    else await mutate('지원 추가', async () => {
+    const submitted = isSubmitted({ id: '', jobId: '', next: '', status: editStatus });
+    const fields = {
+      company, role, status: editStatus, considering: data.get('considering') === 'on',
+      appliedAt, deadline, alwaysOpen, location, url, notionUrl: notionUrl.trim(), memo,
+      documentResult: submitted ? documentResult : editing?.documentResult ?? '',
+      rejectionReason: String(data.get('rejectionReason') ?? editing?.rejectionReason ?? '')
+    } satisfies Partial<ApplicationPayload>;
+    if (editing) {
+      // 옛 nextProcess/nextDate만 있는 기록은 보존하고, 실제로 연결된 서류 단계만 맞춥니다.
+      const changes: Partial<ApplicationPayload> = {};
+      if (stepsEdited || noHistory) Object.assign(changes, stepFields);
+      else if (editing.processSteps?.length && syncDeadline) {
+        changes.processSteps = savedSteps;
+        if (nextStep === savedSteps[0]) changes.nextDate = deadline;
+      } else if (!editing.processSteps?.length && deadlineEdited && (editing.nextProcess || editing.next)?.trim() === '서류 마감') {
+        changes.nextDate = deadline;
+      }
+      await mutate('지원 수정', () => api.updateApplication(editing.id, {
+        ...fields, ...changes,
+        ...(priorityInput !== initial.current?.priority && priorityFields)
+      }));
+    } else await mutate('지원 추가', async () => {
+      // 새 지원에서 비운 공고 필드는 POST에서 생략합니다. 수정 창은 지운 값을 그대로 PATCH합니다.
+      const payload = {
+        ...fields, ...priorityFields, ...stepFields, jobId: matchedJob?.id,
+        location: jobDraft.location?.trim() || undefined, url: jobDraft.url?.trim() || undefined,
+        notionUrl: jobDraft.notionUrl?.trim() || undefined, deadline: jobDraft.deadline || undefined,
+        alwaysOpen: jobDraft.alwaysOpen
+      };
       const created = await api.createApplication(payload);
       return api.updateApplication(created.id, {
         appliedAt: payload.appliedAt,
@@ -275,7 +344,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
         {docDecided === 0 && docStats.submitted > 0 && <span className="app-pass-hint">서류 결과를 기록하면 계산돼요</span>}
       </button>
       <div className="app-status-tabs" role="tablist" aria-label="지원 상태">
-        {['전체', ...applicationStatuses].map((status) => <button type="button" role="tab" aria-selected={statusFilter === status} className={`${statusFilter === status ? 'active' : ''} ${status === '불합격' ? 'rejected' : ''}`} key={status} onClick={() => changeStatusFilter(status)}><b>{status === '전체' ? workspace.applications.length : statusCounts[status]}</b><span>{status}</span></button>)}
+        {['전체', ...applicationStatuses].map((status) => <button type="button" role="tab" aria-selected={statusFilter === status} className={`${statusFilter === status ? 'active' : ''} ${status === '불합격' ? 'rejected' : ''}`} key={status} onClick={() => changeStatusFilter(status)}><b>{statusCounts[status]}</b><span>{status}</span></button>)}
       </div>
     </section>
     {statusFilter === '전형 진행' && stageCounts.length > 1 && <div className="app-stage-chips" role="group" aria-label="전형 단계">
@@ -354,49 +423,79 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
       {!!workspace.applications.length && !visibleApplications.length && <EmptyState title="조건에 맞는 지원이 없습니다." description="검색어나 필터를 바꿔 보세요." />}
     </div>
     {workspaceJobId && (() => { const job = workspace.jobs.find((item) => item.id === workspaceJobId); return job ? <Modal title={`${job.company} · ${job.role}`} kicker="JOB INFO & NOTES" wide onClose={() => setWorkspaceJobId(null)}><JobWorkspace job={job} attachments={workspace.attachments} mutate={mutate} onBack={() => setWorkspaceJobId(null)} /></Modal> : null; })()}
-    {modalOpen && <Modal title={editing ? '지원 수정' : '지원 추가'} kicker="APPLICATION" onClose={() => setModalOpen(false)}><form className="application-form" key={editingId || 'new'} onSubmit={submit}>
+    {modalOpen && <Modal title={editing ? '지원 수정' : '지원 추가'} kicker="APPLICATION" onClose={() => setModalOpen(false)}><form className="application-form" key={editingId || 'new'} onSubmit={submit}
+      onInvalidCapture={(event) => {
+        const section = (event.target as HTMLElement).closest('details');
+        if (section) section.open = true;
+      }}>
       <datalist id="company-suggestions">{[...new Set(workspace.jobs.map((job) => job.company))].map((company) => <option key={company} value={company} />)}</datalist>
-      <div className="form-grid two"><label>회사명<input required name="company" list="company-suggestions" defaultValue={editingJob?.company || ''} /></label><label>직무명<input required name="role" defaultValue={editingJob?.role || ''} /></label></div>
-      <label>근무지역<input name="location" defaultValue={editingJob?.location || ''} placeholder="예: 서울 강남구 · 주 2회 재택" /></label>
-      <label>현재 상태<select name="status" value={editStatus} onChange={(event) => setEditStatus(event.target.value)}>{applicationStatuses.map((status) => <option key={status}>{status}</option>)}</select></label>
-      {isSubmitted({ id: '', jobId: '', next: '', status: editStatus }) && <fieldset className="document-result-field"><legend>서류 결과 <small>발표가 나면 직접 기록하세요 · ‘서류’ 단계 결과와 연동돼요</small></legend><div>{([['', '대기'], ['합격', '합격'], ['불합격', '탈락']] as const).map(([value, label]) => <label key={value} className={`doc-${documentResultClass(value)}`}><input type="radio" name="documentResult" value={value} checked={documentResult === value} onChange={() => setDocumentResult(value)} /><span>{label}</span></label>)}</div></fieldset>}
-      <label className="inline-check considering-check"><input type="checkbox" name="considering" defaultChecked={Boolean(editing?.considering)} /> 지원 여부 고민 중 <small>아직 지원할지 결정하지 않은 공고로 표시합니다.</small></label>
-      <PriorityEditor value={priorityInput} onChange={setPriorityInput} job={{ deadline: editingJob?.deadline || '', alwaysOpen }} status={editStatus} profile={workspace.profile} description={editingJob?.description} />
-      <div className="form-section-label">지원 일정</div>
-      <label className="inline-check"><input type="checkbox" checked={alwaysOpen} onChange={(event) => setAlwaysOpen(event.target.checked)} /> 상시 채용 <small>마감일 없음 · 마감 우선순위 0점</small></label>
-      <div className="form-grid two"><label>서류 접수 일시 (24시간)<DateTimeInput name="appliedAt" ariaLabel="서류 접수 일시" defaultValue={editing?.appliedAt || todayDateTimeInputValue()} /></label><label>서류 마감 일시 (24시간)<DateTimeInput name="deadline" ariaLabel="서류 마감 일시" defaultValue={editingJob?.deadline || todayDateTimeInputValue()} disabled={alwaysOpen} /></label></div>
-      <div className="form-section-label process-section-head"><span>채용 프로세스</span><small>{processSteps.length ? `${processSteps.filter((step) => step.status === '완료').length} / ${processSteps.length}단계 완료` : ''}</small></div>
-      <p className="form-help">상태 버튼은 예정 → 진행 중 → 완료 순으로 바뀌고, 발표가 나면 단계마다 합격·불합격을 고르세요. 일정·할 일은 날짜를 눌러 펼치세요.</p>
-      <datalist id="process-suggestions">{nextProcesses.map((process) => <option key={process} value={process} />)}</datalist>
-      <div className="pstep-list">{processSteps.map((step, index) => {
-        const expanded = expandedStepId === step.id;
-        const linkedToDeadline = index === 0 && step.name.trim() === '서류 마감';
-        const todos = step.todos || [];
-        const openTodos = todos.filter((todo) => !todo.done).length;
-        const when = linkedToDeadline ? (alwaysOpen ? '상시 채용' : '마감 일시와 연동') : step.dateTbd || !step.date ? '날짜 미정' : step.timeTbd ? `${dateLabel(step.date.slice(0, 10))} · 시간 미정` : dateLabel(step.date);
-        const label = step.name || `${index + 1}번째 단계`;
-        return <div className={`pstep pstep-${processStepClass(step.status)} ${expanded ? 'expanded' : ''}`} key={step.id}>
-          <div className="pstep-main">
-            <button type="button" className="pstep-status" onClick={() => updateProcessStep(step.id, { status: nextStepStatus(step.status) })} aria-label={`${label} 상태 ${step.status}, 눌러서 변경`}>{step.status}</button>
-            <input className="pstep-name" aria-label={`${index + 1}번째 단계명`} list="process-suggestions" value={step.name} onChange={(event) => updateProcessStep(step.id, { name: event.target.value })} placeholder="단계명 (예: 1차 면접)" />
-            {/마감|제출/.test(step.name) ? <span aria-hidden="true" /> : <select className={`pstep-result doc-${documentResultClass(step.result)}`} value={step.result || ''} onChange={(event) => setStepResult(step, event.target.value as DocumentResult)} aria-label={`${label} 결과`}><option value="">결과 대기</option><option value="합격">합격</option><option value="불합격">불합격</option></select>}
-            <button type="button" className="pstep-when" aria-expanded={expanded} onClick={() => setExpandedStepId(expanded ? '' : step.id)}><span>{when}</span>{openTodos > 0 && <em>할 일 {openTodos}</em>}<i className="pstep-chevron" aria-hidden="true" /></button>
-            <button type="button" className="pstep-remove" aria-label={`${label} 삭제`} onClick={() => setProcessSteps((steps) => steps.filter((item) => item.id !== step.id))}>×</button>
-          </div>
-          {expanded && <div className="pstep-detail">
-            {linkedToDeadline ? <p className="pstep-note">첫 단계 ‘서류 마감’은 위의 서류 마감 일시로 저장됩니다.</p> : <div className="pstep-date">
-              {step.dateTbd ? <span className="process-date-placeholder">아직 정해지지 않음</span> : step.timeTbd ? <DateInput aria-label={`${label} 날짜`} type="date" value={step.date.slice(0, 10)} onChange={(event) => updateProcessStep(step.id, { date: event.target.value })} /> : <DateTimeInput ariaLabel={`${label} 일시`} value={dateTimeInputValue(step.date)} onChange={(value) => updateProcessStep(step.id, { date: value })} />}
-              <div className="pstep-date-options"><label><input type="checkbox" checked={Boolean(step.dateTbd)} onChange={(event) => updateProcessStep(step.id, { dateTbd: event.target.checked, timeTbd: event.target.checked ? false : step.timeTbd, date: event.target.checked ? '' : todayDateTimeInputValue() })} /> 날짜 미정</label><label><input type="checkbox" disabled={Boolean(step.dateTbd)} checked={!step.dateTbd && Boolean(step.timeTbd)} onChange={(event) => updateProcessStep(step.id, { timeTbd: event.target.checked, date: event.target.checked ? step.date.slice(0, 10) : step.date ? `${step.date.slice(0, 10)}T00:00` : todayDateTimeInputValue() })} /> 시간 미정</label></div>
+      <div className="form-grid two"><label>회사명<input required name="company" list="company-suggestions" value={company} onChange={(event) => setJobDraft({ ...jobDraft, company: event.target.value })} /></label><label>직무명<input required name="role" value={role} onChange={(event) => setJobDraft({ ...jobDraft, role: event.target.value })} /></label></div>
+      {matchedJob && <p className="form-help">같은 공고를 찾았습니다. 비워 둔 칸은 기존 공고의 값을 유지합니다.</p>}
+      <div className="form-grid two application-basics">
+        <label>현재 상태<select name="status" value={editStatus} onChange={(event) => setEditStatus(event.target.value)}>{applicationStatuses.map((status) => <option key={status}>{status}</option>)}</select></label>
+        <label>서류 마감 일시 (24시간) {!alwaysOpen && !deadline && <small>미정</small>}
+          <DateTimeInput name="deadline" ariaLabel="서류 마감 일시" value={deadlineInput} onChange={(date) => setJobDraft({ ...jobDraft, deadline: date, alwaysOpen: false })} disabled={alwaysOpen} />
+          {!deadlineInput && !alwaysOpen && retainedValue(matchedJob?.deadline?.replace('T', ' '))}
+        </label>
+      </div>
+      <div className="application-options">
+        <label className="inline-check" title="마감일 없음 · 마감 우선순위 0점"><input type="checkbox" checked={alwaysOpen} onChange={(event) => setJobDraft({ ...jobDraft, alwaysOpen: event.target.checked })} /> 상시 채용</label>
+        <label className="inline-check" title="아직 지원할지 결정하지 않은 공고로 표시합니다."><input type="checkbox" name="considering" defaultChecked={Boolean(editing?.considering)} /> 지원 여부 고민 중</label>
+      </div>
+      <label>근무지역<input name="location" value={location} onChange={(event) => setJobDraft({ ...jobDraft, location: event.target.value })} placeholder="예: 서울 강남구 · 주 2회 재택" />
+        {!location.trim() && retainedValue(matchedJob?.location)}
+      </label>
+      <PriorityEditor collapsible value={priorityInput} onChange={setPriorityInput} job={{ deadline, alwaysOpen }} status={editStatus} profile={workspace.profile} description={jobDraft.description || matchedJob?.description} />
+      <details className="application-section">
+        <summary>상세 전형<small>
+          {appliedAt ? '접수일 입력됨' : '접수일 미정'} · {completedCount}/{processSteps.length}단계 완료
+          {todoCount > 0 && ` · 할 일 ${todoCount}개`}{documentResult && ` · 서류 ${documentResult}`}
+          {isRejected(editStatus) && editing?.rejectionReason && ' · 사유 있음'}
+        </small></summary>
+        <label>서류 접수 일시 (24시간)<DateTimeInput name="appliedAt" ariaLabel="서류 접수 일시" value={appliedAt} onChange={setAppliedAt} /></label>
+        {isSubmitted({ id: '', jobId: '', next: '', status: editStatus }) && <fieldset className="document-result-field"><legend>서류 결과 <small>발표가 나면 직접 기록하세요 · ‘서류’ 단계 결과와 연동돼요</small></legend><div>{([['', '대기'], ['합격', '합격'], ['불합격', '탈락']] as const).map(([value, label]) => <label key={value} className={`doc-${documentResultClass(value)}`}><input type="radio" name="documentResult" value={value} checked={documentResult === value} onChange={() => setDocumentResult(value)} /><span>{label}</span></label>)}</div></fieldset>}
+        {isRejected(editStatus) && <label>불합격 사유<textarea name="rejectionReason" rows={3} defaultValue={editing?.rejectionReason || ''} placeholder="안내받은 사유나 돌아볼 점을 남겨 두세요. (선택)" /></label>}
+        <div className="form-section-label process-section-head"><span>채용 프로세스</span><small>{processSteps.length ? `${completedCount} / ${processSteps.length}단계 완료` : ''}</small></div>
+        <p className="form-help">상태 버튼은 예정 → 진행 중 → 완료 순으로 바뀌고, 발표가 나면 단계마다 합격·불합격을 고르세요. 일정·할 일은 날짜를 눌러 펼치세요.</p>
+        <datalist id="process-suggestions">{nextProcesses.map((process) => <option key={process} value={process} />)}</datalist>
+        <div className="pstep-list">{processSteps.map((step, index) => {
+          const expanded = expandedStepId === step.id;
+          const linkedToDeadline = index === 0 && step.name.trim() === '서류 마감';
+          const keepStepDate = linkedToDeadline && !deadlineEdited && !deadline && step.date && !step.dateTbd;
+          const todos = step.todos || [];
+          const openTodos = todos.filter((todo) => !todo.done).length;
+          const when = linkedToDeadline && !keepStepDate ? (alwaysOpen ? '상시 채용' : '마감 일시와 연동') : step.dateTbd || !step.date ? '날짜 미정' : step.timeTbd ? `${dateLabel(step.date.slice(0, 10))} · 시간 미정` : dateLabel(step.date);
+          const label = step.name || `${index + 1}번째 단계`;
+          return <div className={`pstep pstep-${processStepClass(step.status)} ${expanded ? 'expanded' : ''}`} key={step.id}>
+            <div className="pstep-main">
+              <button type="button" className="pstep-status" onClick={() => updateProcessStep(step.id, { status: nextStepStatus(step.status) })} aria-label={`${label} 상태 ${step.status}, 눌러서 변경`}>{step.status}</button>
+              <input className="pstep-name" aria-label={`${index + 1}번째 단계명`} list="process-suggestions" value={step.name} onChange={(event) => updateProcessStep(step.id, { name: event.target.value })} placeholder="단계명 (예: 1차 면접)" />
+              {/마감|제출/.test(step.name) ? <span aria-hidden="true" /> : <select className={`pstep-result doc-${documentResultClass(step.result)}`} value={step.result || ''} onChange={(event) => setStepResult(step, event.target.value as DocumentResult)} aria-label={`${label} 결과`}><option value="">결과 대기</option><option value="합격">합격</option><option value="불합격">불합격</option></select>}
+              <button type="button" className="pstep-when" aria-expanded={expanded} onClick={() => setExpandedStepId(expanded ? '' : step.id)}><span>{when}</span>{openTodos > 0 && <em>할 일 {openTodos}</em>}<i className="pstep-chevron" aria-hidden="true" /></button>
+              <button type="button" className="pstep-remove" aria-label={`${label} 삭제`} onClick={() => setProcessSteps((steps) => steps.filter((item) => item.id !== step.id))}>×</button>
+            </div>
+            {expanded && <div className="pstep-detail">
+              {linkedToDeadline ? <p className="pstep-note">{keepStepDate ? '공고 마감이 비어 있어 기존 서류 날짜를 유지합니다.' : '첫 단계 ‘서류 마감’은 위의 서류 마감 일시로 저장됩니다.'}</p> : <div className="pstep-date">
+                {step.dateTbd ? <span className="process-date-placeholder">아직 정해지지 않음</span> : step.timeTbd ? <DateInput aria-label={`${label} 날짜`} type="date" value={step.date.slice(0, 10)} onChange={(event) => updateProcessStep(step.id, { date: event.target.value })} /> : <DateTimeInput ariaLabel={`${label} 일시`} value={dateTimeInputValue(step.date)} onChange={(value) => updateProcessStep(step.id, { date: value })} />}
+                <div className="pstep-date-options"><label><input type="checkbox" checked={Boolean(step.dateTbd)} onChange={(event) => updateProcessStep(step.id, { dateTbd: event.target.checked, timeTbd: event.target.checked ? false : step.timeTbd, date: '' })} /> 날짜 미정</label><label><input type="checkbox" disabled={Boolean(step.dateTbd)} checked={!step.dateTbd && Boolean(step.timeTbd)} onChange={(event) => updateProcessStep(step.id, { timeTbd: event.target.checked, date: event.target.checked ? step.date.slice(0, 10) : step.date ? `${step.date.slice(0, 10)}T00:00` : '' })} /> 시간 미정</label></div>
+              </div>}
+              <div className="pstep-todos"><strong>이 단계 할 일</strong>{todos.map((todo) => <label key={todo.id}><input type="checkbox" checked={todo.done} onChange={(event) => updateProcessTodo(step.id, todo.id, { done: event.target.checked })} /><input aria-label={`${label} 할 일`} value={todo.text} onChange={(event) => updateProcessTodo(step.id, todo.id, { text: event.target.value })} placeholder="예: 예상 질문 정리" /><button type="button" aria-label="할 일 삭제" onClick={() => updateProcessStep(step.id, { todos: todos.filter((item) => item.id !== todo.id) })}>×</button></label>)}<button type="button" className="text-button" onClick={() => addProcessTodo(step.id)}>+ 할 일 추가</button></div>
+              <div className="pstep-tools"><button type="button" disabled={index === 0} onClick={() => moveProcessStep(index, -1)}>↑ 위로</button><button type="button" disabled={index === processSteps.length - 1} onClick={() => moveProcessStep(index, 1)}>↓ 아래로</button><button type="button" className={step.status === '취소' ? 'active' : ''} onClick={() => updateProcessStep(step.id, { status: step.status === '취소' ? '예정' : '취소' })}>{step.status === '취소' ? '취소 해제' : '이 단계 취소됨'}</button></div>
             </div>}
-            <div className="pstep-todos"><strong>이 단계 할 일</strong>{todos.map((todo) => <label key={todo.id}><input type="checkbox" checked={todo.done} onChange={(event) => updateProcessTodo(step.id, todo.id, { done: event.target.checked })} /><input aria-label={`${label} 할 일`} value={todo.text} onChange={(event) => updateProcessTodo(step.id, todo.id, { text: event.target.value })} placeholder="예: 예상 질문 정리" /><button type="button" aria-label="할 일 삭제" onClick={() => updateProcessStep(step.id, { todos: todos.filter((item) => item.id !== todo.id) })}>×</button></label>)}<button type="button" className="text-button" onClick={() => addProcessTodo(step.id)}>+ 할 일 추가</button></div>
-            <div className="pstep-tools"><button type="button" disabled={index === 0} onClick={() => moveProcessStep(index, -1)}>↑ 위로</button><button type="button" disabled={index === processSteps.length - 1} onClick={() => moveProcessStep(index, 1)}>↓ 아래로</button><button type="button" className={step.status === '취소' ? 'active' : ''} onClick={() => updateProcessStep(step.id, { status: step.status === '취소' ? '예정' : '취소' })}>{step.status === '취소' ? '취소 해제' : '이 단계 취소됨'}</button></div>
-          </div>}
-        </div>;
-      })}</div>
-      <div className="pstep-add"><span>단계 추가</span>{nextProcesses.filter((process) => process !== '없음' && !processSteps.some((step) => step.name.trim() === process)).map((process) => <button type="button" key={process} onClick={() => addProcessStep(process)}>+ {process}</button>)}<button type="button" className="custom" onClick={() => addProcessStep()}>+ 직접 입력</button></div>
-      <label>공고 URL<input name="url" type="url" defaultValue={editingJob?.url || ''} placeholder="https://..." /></label><label>노션 URL<input name="notionUrl" type="url" defaultValue={editingJob?.notionUrl || ''} placeholder="https://www.notion.so/..." /></label>
-      {isRejected(editStatus) && <label>불합격 사유<textarea name="rejectionReason" rows={3} defaultValue={editing?.rejectionReason || ''} placeholder="안내받은 사유나 돌아볼 점을 남겨 두세요. (선택)" /></label>}
-      <label>메모<textarea name="memo" rows={4} defaultValue={editing?.memo || ''} placeholder="지원 과정에서 기억할 내용을 입력하세요." /></label>
+          </div>;
+        })}</div>
+        <div className="pstep-add"><span>단계 추가</span>{nextProcesses.filter((process) => process !== '없음' && !processSteps.some((step) => step.name.trim() === process)).map((process) => <button type="button" key={process} onClick={() => addProcessStep(process)}>+ {process}</button>)}<button type="button" className="custom" onClick={() => addProcessStep()}>+ 직접 입력</button></div>
+      </details>
+      <details className="application-section">
+        <summary>참고 링크와 메모<small>{[(url.trim() || retainedUrl) && '공고', (notionUrl.trim() || retainedNotionUrl) && '노션', memo && '메모'].filter(Boolean).join(' · ') || '미입력'}</small></summary>
+        <label>공고 URL<input name="url" type="url" value={url} onChange={(event) => setJobDraft({ ...jobDraft, url: event.target.value })} placeholder="https://..." />
+          {retainedValue(retainedUrl)}
+        </label>
+        <label>노션 URL<input name="notionUrl" type="url" value={notionUrl} onChange={(event) => setJobDraft({ ...jobDraft, notionUrl: event.target.value })} placeholder="https://www.notion.so/..." />
+          {retainedValue(retainedNotionUrl)}
+        </label>
+        <label>메모<textarea name="memo" rows={4} value={memo} onChange={(event) => setMemo(event.target.value)} placeholder="지원 과정에서 기억할 내용을 입력하세요." /></label>
+      </details>
       <div className="modal-actions application-modal-actions">{editing && <button type="button" className="button danger" onClick={() => void remove(editing.id)}>보관함으로 이동</button>}<span /><button type="button" className="button ghost" onClick={() => setModalOpen(false)}>취소</button><button className="button primary">저장</button></div>
     </form></Modal>}
   </>;
