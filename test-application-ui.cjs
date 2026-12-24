@@ -570,3 +570,35 @@ test('서류 작성 중에서 뒤로 가면 홈 주소에 필터가 남지 않�
   await page.goBack();
   assert.equal(new URL(page.url()).search, '');
 });
+
+test('기존 미정 지원의 빈 단계는 메모만 고쳐도 유지', async () => {
+  const company = '모의빈단계';
+  await api('applications', { company, role: '연구', status: '전형 진행', processSteps: [] });
+  await page.goto(origin + '/?view=applications');
+  await card(company).getByLabel('지원 수정').click();
+  await form().locator('summary').filter({hasText:'참고 링크'}).click();
+  await form().locator('[name=memo]').fill('일정 확인');
+  await save();
+  const { item } = await applicationFor(company);
+  assert.deepEqual([item.processSteps, item.nextProcess, item.nextDate], [[], '', '']);
+});
+
+test('지원 양식 변경과 이전 주소 이동', async () => {
+  const original = (await api('account/export')).workspace.applications;
+  for (const [from, to] of [['watch','recommendations'],['tasks','calendar'],['documents','applications'],['consultations','settings'],['vault','settings']]) {
+    await page.goto(origin + '/?view=' + from);
+    await page.waitForURL(url => url.searchParams.get('view') === to);
+    if (from === 'watch') await page.getByRole('button',{name:'+ 관심 기업',exact:true}).waitFor();
+  }
+  await page.locator('.folio-settings select').first().selectOption('off');
+  await page.locator('.folio-settings select').last().selectOption('simple');
+  const done = page.waitForResponse(r => r.url().endsWith('/preferences') && r.status() === 200);
+  await page.getByRole('button',{name:'양식 저장'}).click();
+  await done;
+  await page.goto(origin + '/?view=applications');
+  await page.getByRole('button', { name: '지원 추가', exact: true }).click();
+  assert.equal(await page.locator('.priority-score,.prio-editor').count(),0);
+  await form().locator('summary').filter({hasText:'상세 전형'}).click();
+  assert.equal(await form().getByText('+ 코딩 테스트',{exact:true}).count(),0);
+  assert.deepEqual((await api('account/export')).workspace.applications, original);
+});

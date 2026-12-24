@@ -150,8 +150,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     const applicationJob = application ? getJob(workspace, application) : undefined;
     const deadline = applicationJob?.deadline || '';
     const stepDate = legacyStep ? application?.nextDate || '' : deadline;
-    const finished = application && (isClosedApplication(application.status) || application.status === '합격');
-    const steps: ApplicationProcessStep[] = application?.processSteps?.length ? application.processSteps : finished && !legacyStep ? [] : [
+    const steps: ApplicationProcessStep[] = application?.processSteps?.length ? application.processSteps : application && !legacyStep ? [] : [
       { id: crypto.randomUUID(), name: legacyStep || '서류 마감', date: stepDate, dateTbd: !stepDate, status: '예정' }
     ];
     setProcessSteps(steps);
@@ -217,7 +216,6 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const stepsEdited = processSteps !== initial.current?.steps;
-    const noHistory = !editing?.processSteps?.length && !editing?.nextProcess && !editing?.next && !editing?.nextDate;
     // 전형을 직접 편집한 경우에만 이름과 할 일을 정리합니다.
     const savedSteps = stepsEdited ? processSteps.filter((step) => step.name.trim()).map((step) => ({
       ...step, name: step.name.trim(),
@@ -244,7 +242,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
       // 옛 nextProcess/nextDate만 있는 기록은 보존하고, 실제로 연결된 서류 단계만 맞춥니다.
       const changes: Partial<ApplicationPayload> = {};
       const documentNext = (editing.nextProcess || editing.next)?.trim() === '서류 마감';
-      if (stepsEdited || (noHistory && savedSteps.length > 0)) Object.assign(changes, stepFields);
+      if (stepsEdited) Object.assign(changes, stepFields);
       else if (editing.processSteps?.length && syncDeadline) {
         changes.processSteps = savedSteps;
         if (nextStep === savedSteps[0] && (documentNext || !(editing.nextProcess || editing.next || editing.nextDate))) changes.nextDate = deadline;
