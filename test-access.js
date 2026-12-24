@@ -11,7 +11,7 @@ async function fixture(t, source, env = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-access-'));
   const file = path.join(dir, 'db.json');
   fs.writeFileSync(file, source);
-  const child = spawn(process.execPath, ['server.js'], {
+  const child = spawn(process.execPath, ['--require', './test-google-stub.cjs', 'server.js'], {
     cwd: __dirname, env: { ...process.env, PORT: '48193', FOLIO_DATA_DIR: dir, FOLIO_TEST: '1',
       NODE_ENV: 'production', APP_ORIGIN: 'http://127.0.0.1:48193', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '',
       FOLIO_ALLOWED_EMAILS: '', FOLIO_DEV_AUTH_BYPASS: '', OPENAI_API_KEY: '', GEMINI_API_KEY: '', ...env }
@@ -92,4 +92,57 @@ test('MCP로 기존 전형을 다시 보내도 결과와 체크리스트 보존'
   assert.equal((await response.json()).result.structuredContent.id,'a');
   const {data}=await (await request('account/export')).json();
   assert.deepEqual(data.workspace.applications[0].processSteps,[step]);
+});
+
+const googleIdentity = {sub:'google-id', email:'TESTER@example.org', email_verified:true, name:'모의'};
+async function login(t, db, identity, allowed = '') {
+  const {ready,file} = await fixture(t,JSON.stringify(db),{
+    GOOGLE_CLIENT_ID:'test', GOOGLE_CLIENT_SECRET:'test', TEST_IDENTITY:JSON.stringify(identity), FOLIO_ALLOWED_EMAILS:allowed
+  });
+  assert.ok(ready);
+  const start = await request('auth/google', {});
+  const state = new URL(start.headers.get('location')).searchParams.get('state');
+  const res = await request('auth/google/callback?code=test&state='+state,{});
+  return { res, saved:JSON.parse(fs.readFileSync(file,'utf8')) };
+}
+
+async function callTool(name,args = {}) {
+  const res=await fetch('http://127.0.0.1:48193/api/v1/mcp',{
+    method:'POST',headers:{...bearer,'Content-Type':'application/json'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})
+  });
+  const {result}=await res.json();
+  assert.ok(result?.structuredContent, result?.content?.[0]?.text);
+  return result.structuredContent;
+}
+
+for(const [label,providerId,allowed] of [
+  ['동일','google-id',''], ['이전 ID 없음',null,''], ['기존 데모','local-google-demo',''],
+  ['허용 목록으로 전환','former-id',' tester@example.org ']
+]) test('Google 기존 계정 연결 '+label, async t => {
+  const db=JSON.parse(database(providerId));
+  if (!providerId) delete db.users.u.providerId;
+  const {res,saved}=await login(t,db,googleIdentity,allowed);
+  assert.equal(res.status,302);
+  assert.deepEqual(Object.keys(saved.users),['u']);
+  assert.equal(saved.users.u.providerId,googleIdentity.sub);
+  assert.deepEqual(saved.users.u.workspace,db.users.u.workspace);
+  assert.deepEqual(saved.users.u.aiKeys,db.users.u.aiKeys);
+  assert.deepEqual(saved.sessions.sid,db.sessions.sid);
+  assert.equal((await request('bootstrap')).status,200);
+  await callTool('folio_overview');
+});
+
+for(const [label,patch,identity,allowed] of [
+  ['다른 ID',db=>{db.users.u.providerId='old';},googleIdentity,''],
+  ['이메일 미확인',db=>{delete db.users.u.providerId;},{...googleIdentity,email_verified:false},googleIdentity.email],
+  ['이메일 중복',db=>{db.users.v={...db.users.u,id:'v',providerId:'other'};},googleIdentity,googleIdentity.email],
+  ['이메일과 ID가 다른 계정',db=>{db.users.v={...db.users.u,id:'v',providerId:'other'};db.users.u.email='first@example.org';},googleIdentity,googleIdentity.email]
+]) test('Google 연결 거절 '+label,async t=>{
+  const db=JSON.parse(database());
+  patch(db);
+  const {res,saved}=await login(t,db,identity,allowed);
+  assert.equal(res.status,403);
+  assert.ok((await res.json()).message);
+  assert.deepEqual(saved,db);
 });

@@ -41,8 +41,9 @@ const MAX_UPLOAD_BYTES = 100_000_000;
 const MAX_REQUEST_BYTES = 140_000_000;
 const types = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.md':'text/markdown; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.bmp':'image/bmp', '.ico':'image/x-icon', '.woff':'font/woff', '.woff2':'font/woff2' };
 const oauthStates = new Map();
+const emailKey = value => String(value || '').trim().toLowerCase();
 const allowedEmails = new Set((process.env.FOLIO_ALLOWED_EMAILS || '').split(',')
-  .map(email => email.trim().toLowerCase()).filter(Boolean));
+  .map(emailKey).filter(Boolean));
 const demoEnabled = !IS_PROD && (DEV_AUTH_BYPASS || !GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET);
 function localDemo(req) {
   const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress);
@@ -53,7 +54,7 @@ function localDemo(req) {
 function allowedUser(req, user) {
   if (!user) return false;
   if (user.providerId === 'local-google-demo') return localDemo(req);
-  return !IS_PROD || !allowedEmails.size || allowedEmails.has(String(user.email).toLowerCase());
+  return !IS_PROD || !allowedEmails.size || allowedEmails.has(emailKey(user.email));
 }
 
 function uid() { return crypto.randomUUID(); }
@@ -211,10 +212,9 @@ function createSession(userId) {
   db.sessions[id] = { userId, expiresAt:new Date(Date.now()+14*86400000).toISOString() };
   saveDb(); return id;
 }
-function upsertUser(identity) {
-  let user = Object.values(db.users).find(u => u.providerId === identity.providerId);
+function upsertUser(identity, user = Object.values(db.users).find(u => u.providerId === identity.providerId)) {
   if (!user) { user={ id:uid(), providerId:identity.providerId, name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||'', createdAt:now(), workspace:defaultWorkspace(identity.name,identity.email) }; db.users[user.id]=user; }
-  else { Object.assign(user,{ name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||user.avatarUrl }); }
+  else { Object.assign(user,{ providerId:identity.providerId, name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||user.avatarUrl }); }
   saveDb(); return user;
 }
 function origin(req) { return APP_ORIGIN || `${req.headers['x-forwarded-proto'] || (IS_PROD?'https':'http')}://${req.headers.host}`; }
@@ -273,10 +273,22 @@ async function googleCallback(req,res,url) {
   const infoRes=await fetch('https://openidconnect.googleapis.com/v1/userinfo',{headers:{Authorization:`Bearer ${tokens.access_token}`}});
   if(!infoRes.ok) return fail(res,502,'Google 사용자 정보를 가져오지 못했습니다.','GOOGLE_PROFILE_FAILED');
   const info=await infoRes.json();
-  if (!info.sub || !info.email || info.email_verified !== true || !allowedUser(req,{providerId: info.sub,email: info.email})) {
+  if (typeof info.sub !== 'string' || !info.sub.trim() || info.sub === 'local-google-demo' ||
+      typeof info.email !== 'string' || !emailKey(info.email) || info.email_verified !== true || !allowedUser(req,{providerId: info.sub,email: info.email})) {
     return fail(res,403,'허용된 Google 계정으로 로그인하세요.','ACCOUNT_NOT_ALLOWED');
   }
-  const user=upsertUser({providerId:info.sub,name:info.name||info.email,email:info.email,avatarUrl:info.picture});
+  const accounts = Object.values(db.users);
+  const byId = accounts.filter(u => u.providerId === info.sub);
+  const email = emailKey(info.email);
+  const byEmail = accounts.filter(u => emailKey(u.email) === email);
+  if (byId.length > 1 || byEmail.length > 1 || (byId[0] && byEmail[0] && byId[0] !== byEmail[0])) {
+    return fail(res,403,'일치하는 계정이 여러 개입니다. 관리자에게 기존 계정 확인을 요청하세요.','AMBIGUOUS_ACCOUNT');
+  }
+  const existing = byId[0] || byEmail[0];
+  if (!byId.length && existing?.providerId && existing.providerId !== 'local-google-demo' && !allowedEmails.has(email)) {
+    return fail(res,403,'기존 로그인 정보와 다릅니다. 관리자에게 허용 이메일 설정을 확인해 달라고 요청하세요.','ACCOUNT_ID_MISMATCH');
+  }
+  const user=upsertUser({providerId:info.sub,name:info.name||info.email,email:info.email,avatarUrl:info.picture},existing);
   const session=createSession(user.id);
   res.writeHead(302,{Location:pending.returnTo,'Set-Cookie':sessionCookie(session)}); res.end();
 }
