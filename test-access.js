@@ -71,3 +71,10 @@ test('일치하는 허용 계정과 보존된 기록', async t => {
   const {data} = await (await request('account/export')).json();
   for (const k of Object.keys(workspace)) assert.deepEqual(data.workspace[k],workspace[k],k);
 });
+test('허용 목록 미설정 운영 호환과 키의 관리 권한 차단', async t => {
+  assert.ok((await fixture(t,database())).ready);
+  assert.equal((await request('bootstrap')).status,200);
+  for(const [route,method] of [['account/export','GET'],['calendar/sync','POST'],['ai-keys','POST'],['profile','PUT'],['applications/a','DELETE'],['files/f','DELETE'],['discovery/postings/a','DELETE'],['watch-companies/b','DELETE'],['interviews/c','DELETE'],['career-facts/d','DELETE']]) {
+    assert.equal((await request(route,bearer,method)).status,403,route);
+  }
+});

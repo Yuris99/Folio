@@ -419,8 +419,8 @@ function localAnalyze(description='') {
   const skills=dictionary.filter(k=>description.toLowerCase().includes(k.toLowerCase()));
   return {skills,responsibilities:[],requirements:skills,preferredQualifications:[],source:'local'};
 }
-// ---------- AI keys: the user's own AI agents (Folio MCP or the REST API) act as the user ----------
-// A key works like the signed-in user, except for account, key and connection management.
+// ---------- AI keys: the user's own AI agents (Folio MCP) act as the user ----------
+// Bearer credentials are checked on every MCP request.
 const AI_KEY_LIMIT={windowMs:60_000,max:120}, MAX_AI_KEYS=10;
 const aiKeyHits=new Map();
 const tokenHash=value=>crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -441,8 +441,12 @@ function aiKeyAuth(req) {
   }
   return {error:[401,'AI 연결 키가 올바르지 않습니다. Folio의 AI 연결 화면에서 새 키를 만들어 주세요.','INVALID_AI_KEY']};
 }
-// Things only the person in the browser may do.
-const keyBlocked=route=>/^\/api\/v1\/(ai-keys(\/|$)|account$|workspace\/reset$|auth\/logout$|calendar\/(connect|disconnect)$)/.test(route);
+// Only MCP tools construct requests with viaKey. Direct bearer REST access is disabled.
+function permittedToolRoute(method, route) {
+  if (method === 'GET') return route === '/api/v1/bootstrap';
+  if (method === 'PATCH') return /^\/api\/v1\/(applications|jobs|interviews|watch-companies)\/[^/]+$/.test(route);
+  return method === 'POST' && /^\/api\/v1\/(applications(\/[^/]+\/advance)?|jobs|interviews|career-facts|watch-companies(\/[^/]+\/checked)?|discovery\/postings(\/[^/]+\/decision)?)$/.test(route);
+}
 
 // Run an /api/v1 request in-process as the key's user, so MCP tools reuse the same handlers and checks.
 function callApi(user,method,apiPath,payload) {
@@ -497,9 +501,9 @@ async function api(req,res,url) {
   if(!req.folioUser&&req.headers.authorization){
     const auth=aiKeyAuth(req);
     if(!auth.user)return fail(res,...auth.error);
-    req.folioUser=auth.user;req.viaKey=true;
+    return fail(res,403,'AI 연결 키는 MCP 주소에서만 사용할 수 있습니다.','KEY_NOT_ALLOWED');
   }
-  if(req.viaKey&&keyBlocked(route))return fail(res,403,'AI 연결 키로는 할 수 없는 작업입니다. Folio 화면에서 직접 해 주세요.','KEY_NOT_ALLOWED');
+  if(req.viaKey&&!permittedToolRoute(method,route))return fail(res,403,'AI 연결 키로는 할 수 없는 작업입니다. Folio 화면에서 직접 해 주세요.','KEY_NOT_ALLOWED');
   if(method==='GET'&&route==='/api/v1/health') return ok(res,{status:'ok',release:RELEASE,demo:localDemo(req),googleConfigured:Boolean(GOOGLE_CLIENT_ID&&GOOGLE_CLIENT_SECRET),aiProvider:AI_PROVIDER,aiConfigured:AI_PROVIDER==='gemini'?Boolean(GEMINI_API_KEY):Boolean(OPENAI_API_KEY)});
   if(method==='GET'&&route==='/api/v1/auth/google') return googleStart(req,res,url);
   if(method==='GET'&&route==='/api/v1/auth/google/callback') return googleCallback(req,res,url);
