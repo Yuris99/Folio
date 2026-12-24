@@ -20,7 +20,7 @@ function loadEnvFile() {
     process.env[match[1]]=value;
   }
 }
-loadEnvFile();
+if (process.env.FOLIO_TEST !== '1') loadEnvFile();
 const PORT = Number(process.env.PORT || 4173);
 const DATA_DIR = process.env.FOLIO_DATA_DIR ? path.resolve(process.env.FOLIO_DATA_DIR) : path.join(ROOT, '.data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
@@ -131,8 +131,22 @@ function assertDataDirectoryWritable() {
 }
 function loadDb() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(DB_FILE)) return { users:{}, sessions:{} };
-  try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { return { users:{}, sessions:{} }; }
+  let raw;
+  try {
+    raw = fs.readFileSync(DB_FILE, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT' && !fs.existsSync(DB_FILE + '.tmp')) return { users:{}, sessions:{} };
+    throw error;
+  }
+  let parsed;
+  try { parsed = JSON.parse(raw); }
+  catch { throw new Error('Cannot parse db.json. Restore the data directory before starting.'); }
+  const record = value => value && typeof value === 'object' && !Array.isArray(value);
+  if (!record(parsed?.users) || !record(parsed.sessions) ||
+      Object.values(parsed.users).some(user => !record(user?.workspace))) {
+    throw new Error('Invalid db.json structure. Refusing to start.');
+  }
+  return parsed;
 }
 assertDataDirectoryWritable();
 let db = loadDb();

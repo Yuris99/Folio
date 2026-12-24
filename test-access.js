@@ -1,0 +1,52 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const crypto = require('node:crypto');
+
+async function fixture(t, source, env = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-access-'));
+  const file = path.join(dir, 'db.json');
+  fs.writeFileSync(file, source);
+  const child = spawn(process.execPath, ['server.js'], {
+    cwd: __dirname, env: { ...process.env, PORT: '48193', FOLIO_DATA_DIR: dir, FOLIO_TEST: '1',
+      NODE_ENV: 'production', APP_ORIGIN: 'http://127.0.0.1:48193', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '',
+      FOLIO_ALLOWED_EMAILS: '', FOLIO_DEV_AUTH_BYPASS: '', OPENAI_API_KEY: '', GEMINI_API_KEY: '', ...env }
+  });
+  const exited = once(child, 'exit');
+  t.after(async () => {
+    if (child.exitCode === null) child.kill();
+    await exited;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const ready = await Promise.race([exited.then(() => false), once(child.stdout, 'data').then(([buf]) => String(buf).includes('Folio is running'))]);
+  return { file, ready, child };
+}
+const key = 'folio_' + crypto.randomBytes(32).toString('base64url');
+const workspace = {
+  jobs: ['one','two'].map(id => ({id,company:'모의',role:'기획',pages:[{id}]})),
+  applications:[{id:'a',jobId:'two',processSteps:[{id:'step',name:'면접',status:'예정',date:'2000-01-01'}]}],
+  docs:[{id:'doc'}],tasks:[{id:'task'}],consultations:[{id:'c'}],vaultNotes:[{id:'m'}],
+  careerSources:[], careerFacts:[], careerVaultVersion:1
+};
+function database(providerId = 'google-id') {
+  return JSON.stringify({users:{u:{id:'u',providerId,email:'tester@example.org',workspace,
+    aiKeys:[{id:'fake',hash:crypto.createHash('sha256').update(key).digest('hex')}]}},
+    sessions:{sid:{userId:'u',expiresAt:'2099-01-01'}}});
+}
+const cookie = { Cookie: 'folio_session=sid' };
+const bearer = { Authorization: 'Bearer ' + key };
+const request = (route, headers = cookie, method = 'GET') =>
+  fetch('http://127.0.0.1:48193/api/v1/' + route, {method, headers, redirect:'manual'});
+
+for (const source of ['{', '{}', '{"users":[],"sessions":{}}']) {
+  test('손상된 저장소로 시작하지 않음 ' + source.length, async t => {
+    const {file,ready,child} = await fixture(t,source);
+    assert.equal(ready,false);
+    assert.notEqual(child.exitCode,0);
+    assert.equal(fs.readFileSync(file,'utf8'),source);
+  });
+}
