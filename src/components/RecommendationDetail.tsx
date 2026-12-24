@@ -155,7 +155,7 @@ export function RecommendationDetail({ item, actions, notice, sourceLine, tagEdi
       {details.benefits?.length ? <List title="복지 · 근무 조건" items={details.benefits} /> : null}
     </section>
 
-    {levels.length > 0 && <details className="discovery-original level-fold"><summary>추천한 쪽의 5단계 평가 <small>지원 관리의 우선순위 계산에 쓰여요</small></summary>
+    {levels.length > 0 && <details className="discovery-original level-fold"><summary>추천한 쪽의 5단계 평가 <small>신입 개발자 양식에서 우선순위에 반영됩니다</small></summary>
       <dl className="recommend-levels detail">{levels.map(row => <div key={row.label} className={levelTone(row.level)}><dt>{row.label}</dt><dd>{row.level}</dd></div>)}</dl>
     </details>}
     <details className="discovery-original" open={!reason && !hasDetails}><summary>공고 본문 · {qualityNames[item.contentQuality] || '원문 확인 필요'}</summary><pre>{item.description || '본문이 없습니다. 원문에서 확인해 주세요.'}</pre></details>

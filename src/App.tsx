@@ -77,7 +77,7 @@ export default function App() {
     home: <HomePage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     applications: <ApplicationsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     calendar: <CalendarPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
-    career: <ProfilePage workspace={folio.workspace} mutate={folio.mutate} onDeleteAccount={folio.deleteAccount} />,
+    career: <ProfilePage ai={folio.health?.aiConfigured} workspace={folio.workspace} mutate={folio.mutate} onDeleteAccount={folio.deleteAccount} />,
     imports: <ImportsPage mutate={folio.mutate} />,
     jobs: <JobsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     recommendations: <RecommendationsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,

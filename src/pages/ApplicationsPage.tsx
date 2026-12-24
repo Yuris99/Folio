@@ -496,7 +496,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
         </div>}
       </div>
       <div className="application-options">
-        <label className="inline-check" title="마감일 없음 · 마감 우선순위 0점"><input type="checkbox" checked={alwaysOpen} onChange={(event) => setJobDraft({ ...jobDraft, alwaysOpen: event.target.checked })} /> 상시 채용</label>
+        <label className="inline-check" title="마감일 없음"><input type="checkbox" checked={alwaysOpen} onChange={(event) => setJobDraft({ ...jobDraft, alwaysOpen: event.target.checked })} /> 상시 채용</label>
         <label className="inline-check" title="아직 지원할지 결정하지 않은 공고로 표시합니다."><input type="checkbox" name="considering" defaultChecked={Boolean(editing?.considering)} /> 지원 여부 고민 중</label>
       </div>
       <label>근무지역<input name="location" value={location} onChange={(event) => setJobDraft({ ...jobDraft, location: event.target.value })} placeholder="예: 서울 강남구 · 주 2회 재택" />
