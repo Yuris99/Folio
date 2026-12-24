@@ -10,6 +10,7 @@ services:
       NODE_ENV: production
       PORT: 4173
       FOLIO_DATA_DIR: /data
+      FOLIO_ALLOWED_EMAILS: "${FOLIO_ALLOWED_EMAILS:?Set the allowed Google email list first}"
     volumes:
       - folio-data:/data
 

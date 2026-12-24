@@ -44,3 +44,8 @@ test('잠금 파일의 개발 도구 패치 범위',()=>{
     }
   }
 });
+
+test('신규 Compose는 허용 계정을 요구하고 기존 NAS는 호환 유지',()=>{
+  assert.match(fs.readFileSync('compose.yaml','utf8'),/FOLIO_ALLOWED_EMAILS:\s*"?\$\{FOLIO_ALLOWED_EMAILS:\?/);
+  assert.match(fs.readFileSync('compose.nas.yaml','utf8'),/\$\{FOLIO_ALLOWED_EMAILS:-\}/);
+});

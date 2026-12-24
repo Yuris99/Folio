@@ -18,8 +18,8 @@ GOOGLE_REDIRECT_URI=https://jobs.example.org/api/v1/auth/google/callback
 FOLIO_ALLOWED_EMAILS=me@example.org
 ```
 
-앱 주소는 실제 HTTPS 주소로 바꾸고 ID와 비밀값은 인증 제공자에서 받아 채웁니다. 개발용 `FOLIO_DEV_AUTH_BYPASS`는 운영에서 무시됩니다. Google 고유 식별자로 계정을 연결하므로 OAuth 프로젝트를 바꿀 때는 기존 자료와 연결되는지 사본으로 확인하세요.
+앱 주소는 실제 HTTPS 주소로 바꾸고 ID와 비밀값은 인증 제공자에서 받아 채웁니다. 개발용 `FOLIO_DEV_AUTH_BYPASS`는 운영에서 무시됩니다. Google이 확인한 이메일이 기존 계정 한 곳과 일치하고 고유 ID가 없거나 데모값이면 기존 계정에 연결합니다. 기존 고유 ID가 다르면 허용 목록에 직접 적힌 이메일만 다시 연결합니다. 계정이 중복되면 로그인을 중단합니다. OAuth 프로젝트를 바꿀 때는 자료와 연결되는지 사본으로 확인하세요.
 
 서버 AI는 `AI_PROVIDER`를 `openai` 또는 `gemini`로 정하고 해당 제공자의 키만 설정합니다. 선택 모델 이름은 `.env.example`을 참조하세요. 공고 분석과 이력서 추출에 전송되는 자료는 [README](README.md)에 정리했습니다. 첨부는 PDF와 지원 이미지 형식에 한해 파일당 100,000,000바이트까지 받습니다. 프록시의 본문 제한과 디스크 여유를 확인하세요.
 
-기본 Compose는 현재 소스를 빌드하고 로컬 포트와 별도 볼륨을 사용합니다. `.env` 설정 후 `docker compose up -d --build`를 사용합니다. [NAS](NAS.md)와 [Vercel](VERCEL_DEPLOYMENT.md)은 선택 사항입니다. 외부 호스팅 예시 `render.yaml`은 유료 자원과 영구 디스크 설정을 검토한 후 사용하세요.
+기본 Compose는 `FOLIO_ALLOWED_EMAILS`가 비어 있으면 시작하지 않습니다. 현재 소스를 빌드하고 로컬 포트와 별도 볼륨을 사용합니다. `.env` 설정 후 `docker compose up -d --build`를 사용합니다. [NAS](NAS.md)와 [Vercel](VERCEL_DEPLOYMENT.md)은 선택 사항입니다. 외부 호스팅 예시 `render.yaml`은 유료 자원과 영구 디스크 설정을 검토한 후 사용하세요.
