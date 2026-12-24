@@ -311,14 +311,12 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(rejectionReload.rejectionReason,rejected.data.data.rejectionReason);
     await json('/api/v1/applications/'+applicationId,{method:'PATCH',body:JSON.stringify({status:completedApplication.status})},cookie);
 
-    const task=await json('/api/v1/tasks',{method:'POST',body:JSON.stringify({text:'테스트 할 일',date:'오늘',done:false})},cookie);
-    const taskUpdated=await json(`/api/v1/tasks/${task.data.data.id}`,{method:'PATCH',body:JSON.stringify({done:true})},cookie);
-    assert.equal(taskUpdated.data.data.done,true);
 
     assert.equal((await json('/api/v1/vault-notes',{method:'POST',body:'{}'},cookie)).response.status,404);
     assert.equal((await json('/api/v1/consultations',{method:'POST',body:'{}'},cookie)).response.status,404);
     assert.equal((await json('/api/v1/documents',{method:'POST',body:'{}'},cookie)).response.status,404);
     assert.equal((await json('/api/v1/ai/documents/generate',{method:'POST',body:'{}'},cookie)).response.status,404);
+    assert.equal((await json('/api/v1/tasks',{method:'POST',body:'{}'},cookie)).response.status,404);
     const interview=await json('/api/v1/interviews',{method:'POST',body:JSON.stringify({company:'테스트 회사',role:'개발자',date:'2026-09-03',type:'기술 면접',memo:'온라인'})},cookie);
     assert.equal(interview.response.status,201);
     const interviewUpdated=await json(`/api/v1/interviews/${interview.data.data.id}`,{method:'PATCH',body:JSON.stringify({memo:'본사 방문'})},cookie);
@@ -402,8 +400,6 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(keyList.data.data.length,1);
     assert.equal('token' in keyList.data.data[0]||'hash' in keyList.data.data[0],false,'the key is shown only once');
     const bearer={Authorization:`Bearer ${aiKey}`};
-    const restWithKey=await json('/api/v1/tasks',{method:'POST',headers:bearer,body:JSON.stringify({text:'키로 만든 할 일',date:'',done:false})});
-    assert.equal(restWithKey.response.status,201);
     assert.equal((await json('/api/v1/bootstrap',{headers:{Authorization:'Bearer folio_wrong'}})).response.status,401);
     for(const [route,method] of [['/api/v1/ai-keys','GET'],['/api/v1/ai-keys','POST'],['/api/v1/account','DELETE'],['/api/v1/workspace/reset','POST'],['/api/v1/calendar/disconnect','POST']])
       assert.equal((await json(route,{method,headers:bearer,body:method==='GET'?undefined:'{}'})).response.status,403,`${method} ${route} is not for keys`);
@@ -421,10 +417,19 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(toolNames.some(item=>/delete/.test(item)),false,'no delete tools');
     assert.ok(!toolNames.includes('folio_save_vault_note'));
     assert.ok(!toolNames.includes('folio_save_document'));
+    assert.ok(!toolNames.includes('folio_save_task'));
     const callTool=async(name,args={})=>(await rpc({jsonrpc:'2.0',id:name,method:'tools/call',params:{name,arguments:args}})).data.result;
     const overview=await callTool('folio_overview');
     assert.equal(overview.isError,undefined);
-    assert.ok(overview.structuredContent.openTasks.some(item=>item.text==='키로 만든 할 일'));
+    assert.deepEqual(overview.structuredContent.openTasks,[]);
+    for (const section of ['tasks','documents','consultations','vault_notes']) {
+      const result = await callTool('folio_list',{section});
+      assert.equal(result.isError,undefined);
+    }
+    for (const kind of ['documents','tasks']) {
+      const rejected = await json('/api/v1/chat-import',{method:'POST',body:JSON.stringify({format:'folio-chat-import',version:1,kind,data:{}})},cookie);
+      assert.equal(rejected.response.status,400);
+    }
     const added=await callTool('folio_add_recommendations',{by:'Claude Code',postings:[{title:'MCP 백엔드 개발자',url:'https://example.com/mcp-job',company:'엠씨피랩',deadline:'2099-12-31',recommendation:{reason:'Node.js 경험과 맞음',expectedGrade:'A',careerLevel:4}},{title:'잘못된 공고',url:'not-a-url'}]});
     assert.equal(added.structuredContent.added,1);
     assert.equal(added.structuredContent.failed,1);
@@ -539,7 +544,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(fs.existsSync(secondUploadDir),false);
     const deletedSession=await json('/api/v1/auth/session',{},secondCookie);
     assert.equal(deletedSession.response.status,401);
-    console.log('PASS health security auth privacy bootstrap profile career-vault universal-vault applications tasks interviews AI documents files export ai-keys mcp watch-companies reset logout account-delete');
+    console.log('PASS health security auth privacy bootstrap profile career-vault legacy-read applications interviews AI files export ai-keys mcp watch-companies reset logout account-delete');
   } finally {
     await stopServer();
     fs.rmSync(testDataDir,{recursive:true,force:true});

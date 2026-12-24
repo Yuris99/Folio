@@ -1,4 +1,4 @@
-import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, TaskItem, User, Workspace } from './types';
+import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, User, Workspace } from './types';
 
 // 새 지원에서는 기존 공고의 마감과 URL을 유지하려고 두 필드를 생략할 수 있습니다.
 type CreateApplicationPayload = Omit<ApplicationPayload, 'url' | 'deadline'> & Partial<Pick<ApplicationPayload, 'url' | 'deadline'>>;
@@ -95,8 +95,6 @@ export const api = {
   advanceApplication: (id: string, payload: { result?: '합격' | '불합격'; reason?: string } = {}) => request<{ application: Application; completed: { name: string; result: string }; next: { name: string; date: string } | null }>(`/applications/${id}/advance`, json('POST', payload)),
   restoreApplication: (id: string) => request<Application>(`/applications/${id}/restore`, { method: 'POST' }),
   deleteApplication: (id: string) => request<void>(`/applications/${id}`, { method: 'DELETE' }),
-  createTask: (payload: Omit<TaskItem, 'id'>) => request<TaskItem>('/tasks', json('POST', payload)),
-  updateTask: (id: string, payload: Partial<TaskItem>) => request<TaskItem>(`/tasks/${id}`, json('PATCH', payload)),
   createInterview: (payload: Omit<Interview, 'id'>) => request<Interview>('/interviews', json('POST', payload)),
   updateInterview: (id: string, payload: Partial<Interview>) => request<Interview>(`/interviews/${id}`, json('PATCH', payload)),
   deleteInterview: (id: string) => request<void>(`/interviews/${id}`, { method: 'DELETE' }),

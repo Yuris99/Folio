@@ -47,7 +47,7 @@ export function AiConnectPanel() {
   }
 
   return <section className="import-large-card ai-connect">
-    <div className="import-page-step"><span>AI</span><div><h2>AI 에이전트 연결 (Folio MCP)</h2><p>Claude Code·Codex 같은 AI가 Folio를 직접 읽고 추천 공고, 지원 기록, 할 일, 면접를 넣거나 고칩니다. 삭제와 계정 설정은 AI가 할 수 없습니다.</p></div></div>
+    <div className="import-page-step"><span>AI</span><div><h2>AI 에이전트 연결 (Folio MCP)</h2><p>Claude Code·Codex 같은 AI가 Folio를 직접 읽고 추천 공고, 지원 기록, 면접를 넣거나 고칩니다. 삭제와 계정 설정은 AI가 할 수 없습니다.</p></div></div>
     <div className="ai-connect-create">
       <label>키 이름<input value={name} maxLength={60} onChange={event => setName(event.target.value)} placeholder="예: Claude Code" /></label>
       <button className="button primary" disabled={busy || !name.trim()} onClick={() => void create()}>새 키 만들기</button>

@@ -18,7 +18,7 @@ import type { View } from './types';
 
 const views: View[] = ['settings', 'home', 'applications', 'calendar', 'career', 'imports', 'jobs', 'recommendations', 'watch', 'interviews', 'stats'];
 
-const legacyViews: Record<string, View> = { documents: 'applications', consultations: 'settings', vault: 'settings', };
+const legacyViews: Record<string, View> = { tasks: 'calendar', documents: 'applications', consultations: 'settings', vault: 'settings', };
 function viewFromUrl(): View {
   const value = new URLSearchParams(window.location.search).get('view');
   if (value && Object.hasOwn(legacyViews, value)) return legacyViews[value];
