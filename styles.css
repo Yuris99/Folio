@@ -589,10 +589,6 @@ input:focus, textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 
   .status, .tag, .deadline { font-size: 12px; }
   .career-card p, .posting-card p, .source-main p, 
   .fact-description, .empty-state p, .vault-empty p { font-size: 14px; }
-  .job-tree-item button { font-size: 14px; }
-  .markdown-toolbar button { font-size: 13px; }
-  .job-markdown-editor, .markdown-preview { font-size: 16px; }
-  .markdown-preview { line-height: 1.85; }
 }
 
 .app-page-link { width: max-content; max-width: 100%; min-height: 30px; display: inline-flex; align-items: center; margin-top: 7px; padding: 4px 9px; border: 1px solid var(--accent-line); border-radius: 5px; background: var(--panel-hover); color: var(--accent-text); cursor: pointer; font-size: 11px; font-weight: 700; line-height: 1.2; text-align: left; text-decoration: none; }
@@ -1346,18 +1342,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .process-empty { width: 100%; min-height: 48px; margin-top: 12px; border: 1px dashed var(--info-line); border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer; }
 
 /* Notion-like workspace for each saved job */
-.job-workspace { min-height: calc(100vh - 150px); display: grid; grid-template-columns: 230px minmax(0, 1fr); overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 14px 40px color-mix(in srgb, var(--shadow-ink) 18%, transparent); }
-.job-page-tree { min-width: 0; padding: 18px 12px; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); }
-.job-page-tree > .text-button { margin: 0 4px 18px; }
-.job-tree-item { display: grid; grid-template-columns: minmax(0,1fr) 32px; align-items: center; border-radius: 7px; color: var(--muted); }
-.job-tree-item:hover, .job-tree-item.active { background: var(--panel-hover); color: var(--text); }
-.job-tree-item.active { box-shadow: inset 3px 0 var(--accent-strong); }
-.job-tree-item button { min-width: 0; min-height: 38px; padding: 7px 5px; overflow: hidden; border: 0; background: transparent; color: inherit; cursor: pointer; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
-.job-tree-item button:first-child { display: flex; align-items: center; gap: 8px; }
-.job-tree-item button:last-child { text-align: center; font-size: 17px; }
-.job-tree-item span { flex: 0 0 23px; width: 23px; height: 23px; display: grid; place-items: center; border-radius: 5px; background: var(--accent-soft); font-size: 12px; }
-.job-tree-item.root { margin-bottom: 8px; font-weight: 700; }
-.job-add-page { width: 100%; min-height: 40px; margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--info-line); border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; text-align: left; }
+.job-workspace { min-height: calc(100vh - 150px); display: block; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 14px 40px color-mix(in srgb, var(--shadow-ink) 18%, transparent); }
 .job-page-editor { min-width: 0; overflow: hidden; }
 .job-cover { height: 220px; display: flex; align-items: flex-end; justify-content: flex-end; padding: 14px; background-position: center; background-size: cover; }
 .job-cover button { padding: 7px 10px; border: 1px solid rgba(255,255,255,.5); border-radius: 7px; background: rgba(10,15,24,.72); color: white; cursor: pointer; }
@@ -1365,7 +1350,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .job-page-toolbar h1 { margin: 4px 0; font-size: clamp(27px,3vw,40px); line-height: 1.2; }
 .job-page-toolbar p { margin: 0; color: var(--muted); }
 .job-page-toolbar > div:last-child { display: flex; gap: 8px; flex: 0 0 auto; }
-.job-page-title { margin: 0; padding: 0; border: 0; background: transparent; font-size: clamp(27px,3vw,40px); font-weight: 700; }
 .job-overview { padding: 6px 42px 30px; outline: 0; }
 .job-overview-edit { padding: 6px 42px 32px; }
 .job-overview-edit textarea { resize: vertical; }
@@ -1390,17 +1374,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .job-editor-actions > label:not(:first-child) { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); white-space: nowrap; }
 .job-editor-actions input { margin: 0; min-height: 38px; }
 .job-editor-actions .text-button { flex: 0 0 auto; margin: 0; }
-.markdown-toolbar { display: flex; align-items: center; gap: 5px; padding: 10px 42px; overflow-x: auto; border-bottom: 1px solid var(--line); background: var(--panel-2); }
-.markdown-toolbar button { flex: 0 0 auto; min-height: 34px; padding: 6px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; }
-.markdown-toolbar button:hover { border-color: var(--line); background: var(--panel-hover); color: var(--text); }
-.markdown-toolbar .template-button { margin-left: 5px; border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-text); }
-.markdown-toolbar > span { margin-left: auto; color: var(--faint); font-size: 12px; white-space: nowrap; }
-.job-markdown-editor { width: calc(100% - 84px); min-height: 520px; margin: 24px 42px; padding: 0; border: 0; resize: vertical; background: transparent; color: var(--text); font: 15px/1.85 ui-monospace,SFMono-Regular,Consolas,monospace; }
-.markdown-preview { max-width: 880px; min-height: 520px; padding: 25px 42px 60px; color: var(--text); font-size: 15px; line-height: 1.8; }
-.markdown-preview h1 { margin: 26px 0 14px; font-size: 32px; }.markdown-preview h2 { margin: 24px 0 12px; font-size: 24px; }.markdown-preview h3 { margin: 20px 0 10px; font-size: 19px; }
-.markdown-preview p { margin: 9px 0; }.markdown-preview ul { padding-left: 24px; }.markdown-preview blockquote { margin: 18px 0; padding: 10px 16px; border-left: 4px solid var(--accent); background: var(--panel-hover); color: var(--muted); }
-.markdown-preview a { color: var(--info-text); }.markdown-preview code { padding: 2px 5px; border-radius: 4px; background: var(--panel); color: var(--accent-text); font-size: .9em; }
-.markdown-preview figure { margin: 24px 0; }.markdown-preview img { max-width: 100%; max-height: 620px; border-radius: 10px; }.markdown-preview figcaption { margin-top: 6px; color: var(--faint); font-size: 12px; text-align: center; }
 .md-task { color: var(--muted); }.job-root-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 18px 42px 32px; border-top: 1px solid var(--line); }.job-root-actions a { text-decoration: none; }
 
 @media (max-width: 680px) {
@@ -1424,15 +1397,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .process-step-row label:nth-of-type(2), .process-step-row label:nth-of-type(3) { grid-column: 2 / -1; }
   .process-step-row .process-remove { grid-column: 3; grid-row: 1; }
   .job-workspace { min-height: 0; display: block; margin: -10px -18px 0; border-right: 0; border-left: 0; border-radius: 0; }
-  .job-page-tree { max-height: 210px; border-right: 0; border-bottom: 1px solid var(--line); }
   .job-page-toolbar { align-items: stretch; flex-direction: column; padding: 26px 18px 16px; }
   .job-page-toolbar > div:last-child { display: grid; grid-template-columns: 1fr 1fr; }
   .job-editor-actions { align-items: stretch; flex-wrap: wrap; padding: 0 18px 14px; }
   .job-editor-actions > label:not(:first-child) { flex: 1 0 100%; }
-  .markdown-toolbar { padding: 9px 18px; }
-  .markdown-toolbar > span { display: none; }
-  .job-markdown-editor { width: calc(100% - 36px); min-height: 430px; margin: 20px 18px; }
-  .markdown-preview { min-height: 430px; padding: 20px 18px 45px; }
   .job-cover { height: 160px; }
   .job-root-actions { padding: 16px 18px 24px; }
 }
@@ -1487,15 +1455,12 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .section-head h2 { font-size: 21px; }
   .button { font-size: 15px; }
   .button.small, .text-button, .filter, .section-tabs button, label { font-size: 14px; }
-  input, textarea, select, .job-tree-item button { font-size: 15px; }
+  input, textarea, select { font-size: 15px; }
   .application-summary span, .app-company small, .app-next small, .app-date small,
   .status, .tag, .deadline { font-size: 12px; }
   .app-company strong { font-size: 15px; }
   .career-card p, .posting-card p, .source-main p, 
   .fact-description, .empty-state p, .vault-empty p { font-size: 14px; }
-  .markdown-toolbar button { font-size: 13px; }
-  .job-markdown-editor { font: 16px/1.9 ui-monospace,SFMono-Regular,Consolas,monospace; }
-  .markdown-preview { font-size: 16px; line-height: 1.85; }
 }
 
 /* Final workspace and calendar interaction overrides */
@@ -1516,27 +1481,11 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .home-upcoming-list time { grid-row: 1 / 3; align-self: center; color: var(--accent-strong); font-size: 12px; }
 .home-upcoming-list strong, .home-upcoming-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-upcoming-list strong { font-size: 12px; }.home-upcoming-list small { color: var(--faint); font-size: 12px; }
-.rich-page-editor { min-height: 520px; padding: 26px 42px 60px; outline: 0; color: var(--text); font-size: 16px; line-height: 1.85; }
-.rich-page-editor:empty::before { content: '내용을 입력하세요. 이미지는 Ctrl+V로 바로 붙여넣을 수 있습니다.'; color: var(--faint); pointer-events: none; }
-.rich-page-editor h1, .rich-page-editor h2, .rich-page-editor h3 { line-height: 1.3; }
-.rich-page-editor h1 { margin: 26px 0 14px; font-size: 32px; }.rich-page-editor h2 { margin: 24px 0 12px; font-size: 24px; }.rich-page-editor h3 { margin: 20px 0 10px; font-size: 19px; }
-.rich-page-editor p { margin: 9px 0; }.rich-page-editor ul { padding-left: 24px; }
-.rich-page-editor blockquote { margin: 18px 0; padding: 10px 16px; border-left: 4px solid var(--accent); background: var(--panel-hover); color: var(--muted); }
-.rich-page-editor a { color: var(--info-text); }.rich-page-editor code { padding: 2px 5px; border-radius: 4px; background: var(--panel); color: var(--accent-text); }
-.rich-page-editor figure { margin: 24px 0; }.rich-page-editor img { max-width: 100%; max-height: 620px; border-radius: 10px; }.rich-page-editor figcaption { color: var(--faint); font-size: 12px; text-align: center; }
-.rich-task, .rich-list { margin: 7px 0; padding-left: 4px; }.rich-task.done { color: var(--faint); text-decoration: line-through; }
-.markdown-source-layout { display: grid; grid-template-columns: 1fr 1fr; min-height: 520px; }
-.markdown-source-layout .job-markdown-editor { width: auto; margin: 24px 20px 24px 42px; }
-.markdown-source-layout .markdown-preview { padding-left: 20px; border-left: 1px solid var(--line); }
 @media (max-width: 680px) {
   .application-row .app-controls { grid-template-columns: minmax(0,1fr) 34px; }
   .home-calendar-overview { grid-template-columns: 1fr; gap: 10px; }
   .home-mini-days button { min-height: 25px; }
   .home-upcoming-list { display: none; }
-  .rich-page-editor { min-height: 430px; padding: 20px 18px 45px; }
-  .markdown-source-layout { grid-template-columns: 1fr; }
-  .markdown-source-layout .job-markdown-editor { width: calc(100% - 36px); margin: 20px 18px; }
-  .markdown-source-layout .markdown-preview { display: none; }
 }
 
 /* Primary viewport targets: 16:9 full monitor, 8:9 half monitor, 9:18 mobile. */
@@ -1561,7 +1510,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .calendar-layout { grid-template-columns: 1fr; }
   .agenda { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
   .agenda .section-head, .agenda .empty-note { grid-column: 1 / -1; }
-  .job-workspace { grid-template-columns: 190px minmax(0, 1fr); }
+  .job-workspace > .text-button { margin: 12px; }
   .job-page-toolbar, .job-editor-actions { padding-right: 28px; padding-left: 28px; }
 }
 
@@ -1642,26 +1591,14 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 
 /* Compact job detail navigation and editing controls on phones. */
 @media (max-width: 680px) {
-  .job-page-tree { max-height: none; display: flex; align-items: center; gap: 6px; padding: 9px 12px; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
-  .job-page-tree > .text-button { flex: 0 0 auto; margin: 0 6px 0 0; }
-  .job-page-tree > div { flex: 0 0 auto; }
-  .job-page-tree .job-tree-item { width: min(52vw, 190px); }
-  .job-page-tree .job-tree-item.root { margin: 0; }
-  .job-page-tree .job-tree-item.active { box-shadow: inset 0 -3px var(--accent-strong); }
-  .job-page-tree .job-add-page { flex: 0 0 auto; width: auto; min-height: 38px; margin: 0; white-space: nowrap; }
   .job-page-toolbar { align-items: stretch; flex-direction: column; gap: 12px; padding: 20px 16px 12px; }
-  .job-page-toolbar h1, .job-page-title { font-size: 24px; overflow-wrap: anywhere; }
+  .job-page-toolbar h1 { font-size: 24px; overflow-wrap: anywhere; }
   .job-page-toolbar > div:last-child { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .job-page-toolbar .button { min-width: 0; padding-right: 8px; padding-left: 8px; }
   .job-editor-actions { align-items: stretch; flex-wrap: wrap; gap: 7px; padding: 0 16px 10px; }
   .job-editor-actions > label:not(:first-child) { flex: 1 0 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); }
-  .markdown-toolbar { padding: 7px 16px; }
   .job-cover { height: 130px; }
   .job-overview, .job-overview-edit { padding-right: 16px; padding-left: 16px; }
-  .rich-page-editor { min-height: 320px; padding: 14px 16px 34px; font-size: 15px; line-height: 1.7; }
-  .rich-page-editor h1 { font-size: 25px; }
-  .rich-page-editor h2 { font-size: 20px; }
-  .rich-page-editor h3 { font-size: 17px; }
   .job-attachments { margin-right: 16px; margin-left: 16px; }
   .job-root-actions { padding: 14px 16px 20px; }
 }
@@ -2075,20 +2012,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .modal.wide .job-workspace,
   .job-workspace { width: 100%; max-width: 100%; margin: 10px 0 0; overflow-x: hidden; border: 1px solid var(--line); border-radius: 12px; touch-action: pan-y; overscroll-behavior-x: none; }
   .job-page-editor { width: 100%; max-width: 100%; overflow-x: hidden; }
-  .job-page-tree { max-height: 150px; display: block; padding: 10px; overflow-x: hidden; overflow-y: auto; }
-  .job-page-tree > .text-button { margin: 0 4px 8px; }
-  .job-page-tree > div { width: 100%; }
-  .job-page-tree .job-tree-item { width: 100%; }
-  .job-page-tree .job-tree-item.root { margin-bottom: 6px; }
-  .job-page-tree .job-tree-item.active { box-shadow: inset 3px 0 var(--accent-strong); }
-  .job-page-tree .job-add-page { width: 100%; margin-top: 7px; }
-  .markdown-toolbar { flex-wrap: wrap; overflow-x: hidden; }
-  .markdown-toolbar .template-button { margin-left: 0; }
   .job-editor-actions,
   .job-page-toolbar,
   .job-overview,
   .job-overview-edit,
-  .rich-page-editor,
   .job-attachments { max-width: 100%; }
   .job-page-toolbar > div:last-child:has(> :nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .job-page-toolbar > div:last-child:has(> :nth-child(3)) .button { font-size: 11px; white-space: nowrap; }
