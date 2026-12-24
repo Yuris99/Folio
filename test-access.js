@@ -78,3 +78,18 @@ test('허용 목록 미설정 운영 호환과 키의 관리 권한 차단', asy
     assert.equal((await request(route,bearer,method)).status,403,route);
   }
 });
+
+test('MCP로 기존 전형을 다시 보내도 결과와 체크리스트 보존', async t => {
+  const db=JSON.parse(database());
+  const step={id:'s',name:'면접',date:'2099-01-01',status:'완료',result:'합격',todos:[{id:'q',text:'준비',done:true}]};
+  db.users.u.workspace.applications[0].processSteps=[step];
+  assert.ok((await fixture(t,JSON.stringify(db))).ready);
+  const response=await fetch('http://127.0.0.1:48193/api/v1/mcp',{
+    method:'POST',headers:{...bearer,'Content-Type':'application/json'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'folio_save_application',
+      arguments:{id:'a',processSteps:[{id:'s',name:step.name,date:step.date,status:step.status}]}}})
+  });
+  assert.equal((await response.json()).result.structuredContent.id,'a');
+  const {data}=await (await request('account/export')).json();
+  assert.deepEqual(data.workspace.applications[0].processSteps,[step]);
+});
