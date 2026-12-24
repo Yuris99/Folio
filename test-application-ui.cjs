@@ -551,7 +551,7 @@ test('종료된 기록에 서류 단계를 만들지 않음', async () => {
 
 test('직무선호도 해제', async () => {
   const company = '가상선호';
-  await api('applications', { company, role: '기획', careerGrade: 'A', expectedGrade: 'B' });
+  await api('applications', { company, role: '기획', careerGrade: 'A', expectedGrade: 'B', companyScore: 4, locationScore: 9 });
   await page.goto(origin + '/?view=applications');
   await card(company).getByLabel('지원 수정').click();
   await form().locator('summary').filter({hasText:'점수 평가'}).click();
@@ -560,6 +560,7 @@ test('직무선호도 해제', async () => {
   const { item } = await applicationFor(company);
   assert.equal(item.expectedGrade, 'B');
   assert.equal(item.careerGrade, undefined);
+  assert.deepEqual([item.companyScore, item.locationScore, item.careerLevel], [4, 9, 0]);
 });
 
 test('서류 작성 중에서 뒤로 가면 홈 주소에 필터가 남지 않음', async () => {

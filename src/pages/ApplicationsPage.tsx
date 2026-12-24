@@ -251,15 +251,29 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
       } else if (!editing.processSteps?.length && syncDeadline && documentNext) {
         changes.nextDate = deadline;
       }
-      await mutate('지원 수정', () => api.updateApplication(editing.id, {
-        ...fields, ...changes,
-        ...(priorityInput !== initial.current?.priority && {
-          ...priorityFields,
-          // 빈 문자열은 명시적 해제입니다. undefined는 JSON에서 빠집니다.
-          careerGrade: priorityInput.careerGrade,
-          expectedGrade: priorityInput.expectedGrade
-        })
-      }));
+      const before = initial.current?.priority;
+      if (before && scoring) {
+        // Clearing one grade must not convert unrelated legacy scores to the new scale.
+        if (priorityInput.careerGrade !== before.careerGrade) changes.careerGrade = priorityInput.careerGrade;
+        if (priorityInput.expectedGrade !== before.expectedGrade) changes.expectedGrade = priorityInput.expectedGrade;
+        for (const key of ['careerLevel', 'compensationLevel', 'passLevel', 'workLevel'] as const) {
+          if (priorityInput[key] === before[key]) continue;
+          changes[key] = priorityInput[key];
+          if (!changes[key]) {
+            if (key === 'careerLevel') changes.companyScore = 0;
+            if (key === 'compensationLevel') changes.compensationScore = 0;
+            if (key === 'passLevel') changes.applicationFitScore = changes.processScore = 0;
+            if (key === 'workLevel') changes.locationScore = 0;
+          }
+        }
+      }
+      const previous = {
+        ...editing, ...originalJob,
+        considering: Boolean(editing.considering), alwaysOpen: Boolean(originalJob?.alwaysOpen)
+      };
+      const editedFields = Object.fromEntries(Object.entries(fields).filter(([key, value]) =>
+        value !== (previous[key as keyof typeof previous] ?? '')));
+      await mutate('지원 수정', () => api.updateApplication(editing.id, { ...editedFields, ...changes }));
     } else await mutate('지원 추가', async () => {
       // 새 지원에서 비운 공고 필드는 POST에서 생략합니다. 수정 창은 지운 값을 그대로 PATCH합니다.
       const payload = {

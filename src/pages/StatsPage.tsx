@@ -82,10 +82,10 @@ export function StatsPage({ workspace, navigate }: { workspace: Workspace; navig
         </div>)}<ul className="stats-legend"><li><i className="seg-pass" />합격</li><li><i className="seg-fail" />불합격</li></ul></div> : <p className="empty-note">아직 단계별 결과가 없어요. 지원 수정 창에서 단계마다 합격·불합격을 고르거나, 불합격 처리할 때 떨어진 단계를 골라 주세요.</p>}
       </article>
 
-      <article className="card stats-card">
+      {workspace.preferences.scoring === 'junior' && <article className="card stats-card">
         <div className="section-head"><h2>직무선호도별 서류 합격률</h2></div>
         {gradeRows.length ? <table className="stats-table"><thead><tr><th>선호도</th><th>제출</th><th>합격</th><th>탈락</th><th>합격률</th></tr></thead><tbody>{gradeRows.map((row) => <tr key={row.grade}><td><span className={`career-grade grade-${row.grade === '미입력' ? 'none' : row.grade}`}>{row.grade === '미입력' ? '–' : row.grade}</span></td><td>{row.submitted}</td><td>{row.passed}</td><td>{row.failed}</td><td><b>{row.passed + row.failed ? `${percent(row.passed, row.passed + row.failed)}%` : '–'}</b></td></tr>)}</tbody></table> : <p className="empty-note">제출한 원서가 없어요.</p>}
-      </article>
+      </article>}
 
       <article className="card stats-card">
         <div className="section-head"><h2>최근 불합격 사유</h2><small>{rejected.length}건 중 메모 {rejected.filter((item) => item.rejectionReason?.trim()).length}건</small></div>
