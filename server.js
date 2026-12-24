@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Readable } = require('stream');
+const { pipeline } = require('node:stream/promises');
 const discovery = require('./lib/job-discovery');
 const watch = require('./lib/watch-companies');
 const { createMcp } = require('./lib/folio-mcp');
@@ -193,7 +194,10 @@ async function body(req) {
   const chunks=[]; let size=0;
   for await (const chunk of req) { size+=chunk.length; if(size>MAX_REQUEST_BYTES) throw new Error('PAYLOAD_TOO_LARGE'); chunks.push(chunk); }
   if (!chunks.length) return {};
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('INVALID_JSON'); }
+  let data;
+  try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('INVALID_JSON'); }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('INVALID_JSON');
+  return data;
 }
 function publicUser(user) { return { id:user.id, name:user.name, email:user.email, avatarUrl:user.avatarUrl || '' }; }
 function removeUserUploads(userId) {
@@ -553,7 +557,7 @@ async function api(req,res,url) {
   if(fileMatch&&method==='GET'){
     const item=(w.attachments||[]).find(x=>x.id===fileMatch[1]);if(!item)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');
     const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);if(!fs.existsSync(filePath))return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');
-    res.writeHead(200,{'Content-Type':item.type||'application/octet-stream','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(item.name)}`,'Content-Length':fs.statSync(filePath).size});return fs.createReadStream(filePath).pipe(res);
+    res.writeHead(200,{'Content-Type':item.type||'application/octet-stream','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(item.name)}`,'Content-Length':fs.statSync(filePath).size});return pipeline(fs.createReadStream(filePath),res);
   }
   const payload=jobPayload ?? await body(req);
   if(method==='POST'&&route==='/api/v1/ai-keys'){
@@ -789,7 +793,7 @@ async function api(req,res,url) {
   return fail(res,404,'API 경로를 찾을 수 없습니다.','NOT_FOUND');
 }
 
-function staticFile(req,res,url) {
+async function staticFile(req,res,url) {
   const file=url.pathname==='/'?'index.html':decodeURIComponent(url.pathname).replace(/^\/+/, '');
   if(file.split('/').some(part=>part.startsWith('.'))){res.writeHead(404);return res.end('Not found');}
   if(!fs.existsSync(PUBLIC_DIR)){res.writeHead(503,{'Content-Type':'text/plain; charset=utf-8'});return res.end('Frontend build is not available. Run npm run build.');}
@@ -799,20 +803,49 @@ function staticFile(req,res,url) {
     if(path.extname(file)||file.startsWith('.')){res.writeHead(404);return res.end('Not found');}
     target=path.join(PUBLIC_DIR,'index.html');
   }
-  fs.readFile(target,(err,data)=>{if(err){res.writeHead(404);return res.end('Not found');}const hashedAsset=target.includes(`${path.sep}assets${path.sep}`);res.writeHead(200,{'Content-Type':types[path.extname(target)]||'application/octet-stream','Cache-Control':IS_PROD?(hashedAsset?'public, max-age=31536000, immutable':'public, max-age=300'):'no-store'});res.end(data);});
+  const data = await fs.promises.readFile(target).catch(() => null);
+  if (!data) { res.writeHead(404); return res.end('Not found'); }
+  const hashedAsset=target.includes(`${path.sep}assets${path.sep}`);
+  res.writeHead(200,{'Content-Type':types[path.extname(target)]||'application/octet-stream','Cache-Control':IS_PROD?(hashedAsset?'public, max-age=31536000, immutable':'public, max-age=300'):'no-store'});
+  res.end(data);
 }
 
-const server=http.createServer(async(req,res)=>{
+function requestUrl(req) {
+  const host = req.headers.host;
+  if (!host || !/^(?:[\w.-]+|\[[\da-f:.]+\])(?::\d+)?$/i.test(host) ||
+      !req.url.startsWith('/') || /^\/[\\/]/.test(req.url)) throw new Error('INVALID_ADDRESS');
+  const authority = new URL('http://' + host);
+  if (!authority.hostname) throw new Error('INVALID_ADDRESS');
+  const url = new URL(req.url,origin(req));
+  if (decodeURIComponent(url.pathname).includes('\0')) throw new Error('INVALID_ADDRESS');
+  return url;
+}
+
+async function handleRequest(req,res) {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Frame-Options','DENY');
   res.setHeader('Referrer-Policy','same-origin');
   res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
   if(IS_PROD)res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
-  if(req.url.startsWith('/api/v1/'))res.setHeader('Cache-Control','no-store');
-  const url=new URL(req.url,origin(req));
-  try { if(url.pathname==='/api/v1/mcp')await mcpEndpoint(req,res); else if(url.pathname.startsWith('/api/v1/'))await api(req,res,url); else staticFile(req,res,url); }
-  catch(error){console.error(error);if(!res.headersSent)fail(res,error.message==='PAYLOAD_TOO_LARGE'?413:400,error.message==='INVALID_JSON'?'JSON 형식이 올바르지 않습니다.':error.message==='PAYLOAD_TOO_LARGE'?'요청 용량이 너무 큽니다. 파일은 100MB 이하여야 합니다.':'요청 처리 중 오류가 발생했습니다.','SERVER_ERROR');}
+  const url = requestUrl(req);
+  if(url.pathname.startsWith('/api/v1/'))res.setHeader('Cache-Control','no-store');
+  if(url.pathname==='/api/v1/mcp')return mcpEndpoint(req,res);
+  if(url.pathname.startsWith('/api/v1/'))return api(req,res,url);
+  return staticFile(req,res,url);
+}
+
+const server=http.createServer((req,res)=>{
+  req.on('error', () => res.destroy());
+  res.on('error', () => res.destroy());
+  handleRequest(req,res).catch(error => {
+    if (res.destroyed || res.writableEnded) return;
+    if (res.headersSent) return res.destroy();
+    const large = error?.message === 'PAYLOAD_TOO_LARGE';
+    const message = large ? '요청 용량이 너무 큽니다. 파일은 100MB 이하여야 합니다.' :
+      error?.message === 'INVALID_JSON' ? 'JSON 형식이 올바르지 않습니다.' : '요청을 확인해 주세요.';
+    fail(res,large ? 413 : 400,message,'SERVER_ERROR');
+  });
 });
 pruneExpiredSessions();
 const sessionCleanup=setInterval(pruneExpiredSessions,60*60_000);sessionCleanup.unref();

@@ -170,3 +170,25 @@ test('이전 공고 메모를 포함한 저장은 요청 전체를 거절', asyn
   assert.equal(result.status,200);
   assert.deepEqual((await result.json()).data.pages,[{id:'one'}]);
 });
+
+test('잘못된 요청 주소와 헤더 및 본문은 400으로 처리', async t=>{
+  const {ready}=await fixture(t,database(),{APP_ORIGIN:''});
+  assert.ok(ready);
+  const http=require('node:http');
+  const check=(path,headers={},body)=>new Promise((resolve,reject)=>{
+    const req=http.request({host:'127.0.0.1',port:48193,path,headers:{...cookie,...headers},method:body?'POST':'GET'},res=>{
+      res.resume();
+      res.once('end',()=>resolve(res.statusCode));
+    });
+    req.on('error',reject);
+    req.end(body);
+  });
+  for(const args of [
+    ['//'], ['/api/v1/health',{Host:'invalid:port'}], ['/api/v1/%zz'], ['/%00'],
+    ['/api/v1/bootstrap',{Cookie:'folio_session=%zz'}],
+    ['/api/v1/jobs',{},'{'], ['/api/v1/jobs',{},'[]']
+  ]) {
+    assert.equal(await check(...args),400);
+    assert.equal((await request('health')).status,200);
+  }
+});
