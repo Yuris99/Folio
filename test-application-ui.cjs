@@ -530,3 +530,17 @@ test('마감 변경과 별도 면접 날짜', async () => {
   assert.equal(item.processSteps[0].date, '2099-03-25T18:00');
   assert.equal(item.nextDate, nextDate);
 });
+
+test('종료된 기록에 서류 단계를 만들지 않음', async () => {
+  const found = [];
+  for (const status of ['합격', '포기']) {
+    const company = '가상종료' + status;
+    await api('applications', { company, role: '기획', status });
+    await page.goto(origin + '/?view=applications');
+    await card(company).getByLabel('지원 수정').click();
+    await save();
+    const { item } = await applicationFor(company);
+    found.push([item.nextProcess, item.processSteps]);
+  }
+  assert.deepEqual(found, [['', []], ['', []]]);
+});
