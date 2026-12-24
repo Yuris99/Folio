@@ -557,3 +557,11 @@ test('직무선호도 해제', async () => {
   assert.equal(item.expectedGrade, 'B');
   assert.equal(item.careerGrade, undefined);
 });
+
+test('서류 작성 중에서 뒤로 가면 홈 주소에 필터가 남지 않음', async () => {
+  await page.goto(origin);
+  await page.getByRole('button', { name: /서류 작성 중/ }).click();
+  assert.equal(new URL(page.url()).searchParams.get('sort'), 'deadline');
+  await page.goBack();
+  assert.equal(new URL(page.url()).search, '');
+});

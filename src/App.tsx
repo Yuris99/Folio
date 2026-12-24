@@ -28,13 +28,14 @@ function viewFromUrl(): View {
 export default function App() {
   const folio = useFolio();
   const [view, setView] = useState<View>(viewFromUrl);
-  const navigate = useCallback((next: View) => {
+  const navigate = useCallback((next: View, params?: Record<string, string>) => {
     setView(next);
     const url = new URL(window.location.href);
     if (next === 'home') url.searchParams.delete('view'); else url.searchParams.set('view', next);
     if (next !== 'applications') { url.searchParams.delete('status'); url.searchParams.delete('sort'); }
     if (next !== 'jobs') url.searchParams.delete('job');
     if (next !== 'recommendations') url.searchParams.delete('posting');
+    for (const [key, value] of Object.entries(params || {})) url.searchParams.set(key, value);
     window.history.pushState(null, '', url);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);

@@ -9,7 +9,7 @@ import type { View, Workspace } from '../types';
 import { newWatchPostings } from '../watch';
 import { matchesApplicationTab, statsApplications, applicationStats, scheduleWorkspace, dateLabel, daysUntil, duplicatesJobDeadline, normalizedApplicationStatus } from '../utils';
 
-export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
+export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View, params?: Record<string, string>) => void; mutate: Mutation }) {
   const workspace = useMemo(() => scheduleWorkspace(fullWorkspace), [fullWorkspace]);
   // 일정에서는 불합격을 숨겨도 전체 지원 수는 지원 관리와 같습니다.
   const applicationCount = useMemo(() => fullWorkspace.applications.filter((item) => matchesApplicationTab(item.status, '전체')).length, [fullWorkspace.applications]);
@@ -43,11 +43,7 @@ export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { works
   }
 
   function openPreparingApplications() {
-    const url = new URL(window.location.href);
-    url.searchParams.set('status', '지원 준비');
-    url.searchParams.set('sort', 'deadline');
-    window.history.replaceState(null, '', url);
-    navigate('applications');
+    navigate('applications', { status: '지원 준비', sort: 'deadline' });
   }
 
   return <>
