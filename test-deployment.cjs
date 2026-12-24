@@ -30,3 +30,17 @@ test('Vercel 내장 글꼴 허용',()=>{
   const csp=config.headers[0].headers.find(h=>h.key==='Content-Security-Policy');
   assert.match(csp.value,/font-src 'self'/);
 });
+
+test('잠금 파일의 개발 도구 패치 범위',()=>{
+  const lock=require('./package-lock.json');
+  for(const [name,minors] of [['vite',[8,2,5]],['source-map-js',[1,2,2]]]) {
+    for(const [path,entry] of Object.entries(lock.packages)) {
+      if(!path.endsWith('node_modules/'+name))continue;
+      const [major,minor,patch]=entry.version.split('.').map(Number);
+      if (major!==minors[0])continue;
+      const affected=name==='vite' ? minor===minors[1] && patch<minors[2] :
+        minor<minors[1] || (minor===minors[1] && patch<minors[2]);
+      assert.ok(!affected,name+' '+entry.version);
+    }
+  }
+});
