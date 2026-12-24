@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Readable } = require('stream');
+const { isDeepStrictEqual } = require('node:util');
 const { pipeline } = require('node:stream/promises');
 const discovery = require('./lib/job-discovery');
 const watch = require('./lib/watch-companies');
@@ -778,12 +779,19 @@ async function api(req,res,url) {
   }
   let match=route.match(/^\/api\/v1\/applications\/([^/]+)$/);
   if(match&&method==='PATCH'){const item=w.applications.find(x=>x.id===match[1]);if(!item)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');
-    if(req.viaKey && Array.isArray(payload.processSteps)){
-      // Results, notes and checklists are outside the MCP form. Retain them by stable step ID.
-      const stored = new Map((item.processSteps || []).map(step => [step.id,step]));
-      payload.processSteps = payload.processSteps.map(step => {
-        const previous = stored.get(step.id);
-        if (!previous) return step;
+    if (Array.isArray(payload.processSteps)) {
+      const stored = item.processSteps || [];
+      const shown = applicationsForRead({applications:[item]})[0].processSteps || [];
+      const byId = new Map(stored.map((step, index) => [step.id,index]));
+      payload.processSteps = payload.processSteps.map((step, index) => {
+        const position = step.id ? byId.get(step.id) : index;
+        const previous = stored[position];
+        if (!previous || previous.id !== step.id) return step;
+        const view = shown[position];
+        if (isDeepStrictEqual(step,view)) return previous;
+        if (!req.viaKey) return step;
+        // The MCP form only contains the step identity, name, date and status.
+        if (step.name === view.name && step.date === (view.date || '') && step.status === view.status) return previous;
         const merged = {...previous,...step};
         if (step.date !== previous.date) {
           merged.dateTbd = !step.date;

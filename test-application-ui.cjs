@@ -602,3 +602,25 @@ test('지원 양식 변경과 이전 주소 이동', async () => {
   assert.equal(await form().getByText('+ 코딩 테스트',{exact:true}).count(),0);
   assert.deepEqual((await api('account/export')).workspace.applications, original);
 });
+
+test('마지막 단계 이름만 편집하면 이전 단계의 저장 상태와 원문은 그대로 유지',async()=>{
+  const company='모의단계';
+  const first={id:'old',name:'1차 면접',date:'2001-05-01',status:'예정'};
+  const last={id:'new',name:'2차 면접',date:'2099-05-01',status:'예정'};
+  await api('applications',{company,role:'기획',status:'전형 진행',processSteps:[first,last]});
+  await page.goto(origin+'/?view=applications');
+  await card(company).getByLabel('지원 수정').click();
+  await form().locator('summary').filter({hasText:'상세 전형'}).click();
+  await form().getByRole('button',{name:/1차 면접 상태 완료/}).waitFor();
+  await form().getByLabel('2번째 단계명').fill('최종 면접');
+  await save();
+  const saved=(await api('account/export')).workspace.applications.find(item=>item.processSteps?.some(s=>s.id==='old'&&s.date===first.date));
+  assert.deepEqual(saved.processSteps,[first,{...last,name:'최종 면접'}]);
+  await card(company).getByLabel('지원 수정').click();
+  await form().locator('summary').filter({hasText:'상세 전형'}).click();
+  await form().getByLabel('1번째 단계명').fill('이전 면접');
+  await save();
+  const edited=(await api('account/export')).workspace.applications.find(item=>item.id===saved.id);
+  assert.deepEqual([edited.nextProcess,edited.nextDate],[saved.nextProcess,saved.nextDate]);
+  assert.deepEqual(edited.processSteps[1],saved.processSteps[1]);
+});

@@ -217,10 +217,18 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     const data = new FormData(event.currentTarget);
     const stepsEdited = processSteps !== initial.current?.steps;
     // 전형을 직접 편집한 경우에만 이름과 할 일을 정리합니다.
-    const savedSteps = stepsEdited ? processSteps.filter((step) => step.name.trim()).map((step) => ({
-      ...step, name: step.name.trim(),
-      todos: (step.todos || []).filter((todo) => todo.text.trim()).map((todo) => ({ ...todo, text: todo.text.trim() }))
-    })) : [...processSteps];
+    const originalSteps = initial.current?.steps || [];
+    const savedSteps = stepsEdited ? processSteps.flatMap((step) => {
+      if (originalSteps.includes(step)) return [step];
+      const previous = originalSteps.find(item => item.id === step.id);
+      const name = previous?.name === step.name ? step.name : step.name.trim();
+      if (!name) return [];
+      const edited = { ...step, name };
+      if (step.todos && step.todos !== previous?.todos) {
+        edited.todos = step.todos.filter(todo => todo.text.trim()).map(todo => ({ ...todo, text: todo.text.trim() }));
+      }
+      return [edited];
+    }) : [...processSteps];
     const first = savedSteps[0];
     const syncDeadline = first?.name.trim() === '서류 마감' && followsDeadline(first);
     if (syncDeadline) savedSteps[0] = { ...first, date: deadline, dateTbd: !deadline, ...(first.timeTbd && { timeTbd: false }) };

@@ -234,3 +234,18 @@ test('MCP 다음 전형은 화면 순서를 따르고 읽은 값을 저장해도
   const stored=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications[0];
   assert.deepEqual([stored.nextProcess,stored.nextDate],['직접 입력','2099-06-01']);
 });
+
+for (const via of ['화면','MCP']) test(via+'에서 전형을 편집하면 다른 단계의 저장 상태는 유지',async t=>{
+  const db=JSON.parse(database());
+  const steps=db.users.u.workspace.applications[0].processSteps;
+  steps[0].todos=[{id:'t',text:'준비',done:false}];
+  steps.push({id:'next',name:'과제',date:'2099-02-01',status:'예정'});
+  const {file}=await fixture(t,JSON.stringify(db));
+  const view=(await (await request('bootstrap')).json()).data.applications[0].processSteps;
+  assert.equal(view[0].status,'완료');
+  view[1].name='발표';
+  if(via==='화면')assert.equal((await jsonRequest('applications/a',{processSteps:view})).status,200);
+  else await callTool('folio_save_application',{id:'a',processSteps:view});
+  const saved=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications[0];
+  assert.deepEqual(saved.processSteps,[steps[0],{...steps[1],name:'발표'}]);
+});
