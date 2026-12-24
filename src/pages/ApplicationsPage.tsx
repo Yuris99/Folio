@@ -25,6 +25,11 @@ function retainedValue(value?: string) {
   return value && <small className="retained-value" title={value} role="status">기존 값 유지 · {value}</small>;
 }
 
+function documentDate(step: ApplicationProcessStep) {
+  if (!step.date || step.dateTbd) return '날짜 미정';
+  return step.timeTbd ? `${step.date.slice(0, 10)} · 시간 미정` : step.date.replace('T', ' ');
+}
+
 type ApplicationSort = 'recent' | 'priority' | 'grade' | 'deadline' | 'waiting' | 'company';
 
 export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
@@ -32,6 +37,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
   const [editingId, setEditingId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [processSteps, setProcessSteps] = useState<ApplicationProcessStep[]>([]);
+  const [alignStepId, setAlignStepId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [editStatus, setEditStatus] = useState('관심');
   const [rejectId, setRejectId] = useState('');
@@ -90,6 +96,20 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
   const originalJob = editing && getJob(workspace, editing);
   // 이미 비어 있던 마감(상시 포함)은 별도로 기록한 전형 날짜를 지우라는 뜻이 아닙니다.
   const deadlineEdited = deadline !== (originalJob?.deadline || '') || (alwaysOpen && !originalJob?.alwaysOpen);
+  // 공고 쪽에서 옮긴 마감과 따로 입력한 서류 일정을 구별할 수 없어 수정 창의 변경만 반영합니다.
+  function automaticallyFollowsDeadline(step: ApplicationProcessStep) {
+    const previous = editing?.processSteps?.[0];
+    const historical = previous?.id === step.id && previous?.status === step.status && ['완료', '취소'].includes(step.status);
+    return !historical && (!editing || deadlineEdited);
+  }
+  const firstStep = processSteps[0];
+  const separateDate = firstStep?.name.trim() === '서류 마감' && !automaticallyFollowsDeadline(firstStep) &&
+    ((firstStep.dateTbd ? '' : firstStep.date) !== deadline || (firstStep.timeTbd && deadline.includes('T')));
+  const canAlign = separateDate && Boolean(deadline) && ['예정', '진행 중'].includes(firstStep.status);
+  const aligning = canAlign && alignStepId === firstStep.id;
+  function followsDeadline(step: ApplicationProcessStep) {
+    return automaticallyFollowsDeadline(step) || (aligning && step.id === firstStep.id);
+  }
   const visibleApplications = useMemo(() => workspace.applications.filter((application) => {
     const job = getJob(workspace, application);
     const matchesQuery = `${job.company} ${job.role} ${job.location || ''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
@@ -132,10 +152,11 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
       { id: crypto.randomUUID(), name: legacyStep || '서류 마감', date: stepDate, dateTbd: !stepDate, status: '예정' }
     ];
     setProcessSteps(steps);
+    setAlignStepId(null);
     setJobDraft(applicationJob || {});
     setAppliedAt(application?.appliedAt || '');
     setMemo(application?.memo || '');
-    setEditStatus(normalizedApplicationStatus(application?.status || '관심'));
+    setEditStatus(application?.status || '관심');
     setEditingId(id || null);
     setExpandedStepId('');
     setDocumentResult(application?.documentResult || '');
@@ -192,16 +213,10 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
       todos: (step.todos || []).filter((todo) => todo.text.trim()).map((todo) => ({ ...todo, text: todo.text.trim() }))
     })) : [...processSteps];
     const first = savedSteps[0];
-    // 이미 끝난 이력은 보존하되 이번에 완료한 단계에는 직접 입력한 마감을 반영합니다.
-    const previous = editing?.processSteps?.[0];
-    const historical = previous && first && previous.id === first.id && previous.status === first.status && ['완료', '취소'].includes(first.status);
-    const linked = first?.name.trim() === '서류 마감' && !historical;
-    // 공고 화면에서 지정·이동한 마감은 따라가되, 빈 마감은 이 창에서 직접 바꿨을 때만 반영합니다.
-    const syncDeadline = linked && (deadlineEdited || Boolean(previous && deadline)) &&
-      (first.date !== deadline || Boolean(first.dateTbd) !== !deadline);
-    if (syncDeadline) savedSteps[0] = { ...first, date: deadline, dateTbd: !deadline };
+    const syncDeadline = first?.name.trim() === '서류 마감' && followsDeadline(first);
+    if (syncDeadline) savedSteps[0] = { ...first, date: deadline, dateTbd: !deadline, ...(first.timeTbd && { timeTbd: false }) };
     const nextStep = savedSteps.find((step) => step.status === '진행 중') || savedSteps.find((step) => step.status === '예정');
-    const stepFields = { nextProcess: nextStep?.name || '', nextDate: nextStep?.date || '', processSteps: savedSteps, next: nextStep?.name || '' };
+    const stepFields = { nextProcess: nextStep?.name || '', nextDate: nextStep?.dateTbd ? '' : nextStep?.date || '', processSteps: savedSteps, next: nextStep?.name || '' };
     const priorityFields = {
       careerGrade: priorityInput.careerGrade || undefined, expectedGrade: priorityInput.expectedGrade || undefined,
       careerLevel: priorityInput.careerLevel, compensationLevel: priorityInput.compensationLevel, passLevel: priorityInput.passLevel, workLevel: priorityInput.workLevel,
@@ -217,11 +232,12 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     if (editing) {
       // 옛 nextProcess/nextDate만 있는 기록은 보존하고, 실제로 연결된 서류 단계만 맞춥니다.
       const changes: Partial<ApplicationPayload> = {};
+      const documentNext = (editing.nextProcess || editing.next)?.trim() === '서류 마감';
       if (stepsEdited || noHistory) Object.assign(changes, stepFields);
       else if (editing.processSteps?.length && syncDeadline) {
         changes.processSteps = savedSteps;
-        if (nextStep === savedSteps[0]) changes.nextDate = deadline;
-      } else if (!editing.processSteps?.length && deadlineEdited && (editing.nextProcess || editing.next)?.trim() === '서류 마감') {
+        if (nextStep === savedSteps[0] && (!aligning || documentNext)) changes.nextDate = deadline;
+      } else if (!editing.processSteps?.length && syncDeadline && documentNext) {
         changes.nextDate = deadline;
       }
       await mutate('지원 수정', () => api.updateApplication(editing.id, {
@@ -432,11 +448,22 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
       <div className="form-grid two"><label>회사명<input required name="company" list="company-suggestions" value={company} onChange={(event) => setJobDraft({ ...jobDraft, company: event.target.value })} /></label><label>직무명<input required name="role" value={role} onChange={(event) => setJobDraft({ ...jobDraft, role: event.target.value })} /></label></div>
       {matchedJob && <p className="form-help">같은 공고를 찾았습니다. 비워 둔 칸은 기존 공고의 값을 유지합니다.</p>}
       <div className="form-grid two application-basics">
-        <label>현재 상태<select name="status" value={editStatus} onChange={(event) => setEditStatus(event.target.value)}>{applicationStatuses.map((status) => <option key={status}>{status}</option>)}</select></label>
+        <label>현재 상태<select name="status" value={editStatus} onChange={(event) => setEditStatus(event.target.value)}>
+          {editing?.status && !applicationStatuses.includes(editing.status) && <option>{editing.status}</option>}
+          {applicationStatuses.map((status) => <option key={status}>{status}</option>)}
+        </select></label>
         <label>서류 마감 일시 (24시간) {!alwaysOpen && !deadline && <small>미정</small>}
           <DateTimeInput name="deadline" ariaLabel="서류 마감 일시" value={deadlineInput} onChange={(date) => setJobDraft({ ...jobDraft, deadline: date, alwaysOpen: false })} disabled={alwaysOpen} />
           {!deadlineInput && !alwaysOpen && retainedValue(matchedJob?.deadline?.replace('T', ' '))}
         </label>
+        {separateDate && <div className="document-deadline">
+          <small role="status">{aligning
+            ? `저장할 서류 단계 일시 · ${deadline.replace('T', ' ')}`
+            : `공고 마감과 다름 · 서류 단계는 ${documentDate(firstStep)} 유지`}</small>
+          {canAlign && <button type="button" className="button small" onClick={() => setAlignStepId(aligning ? null : firstStep.id)}>
+            {aligning ? '맞추기 취소' : '서류 단계도 이 날짜로 맞추기'}
+          </button>}
+        </div>}
       </div>
       <div className="application-options">
         <label className="inline-check" title="마감일 없음 · 마감 우선순위 0점"><input type="checkbox" checked={alwaysOpen} onChange={(event) => setJobDraft({ ...jobDraft, alwaysOpen: event.target.checked })} /> 상시 채용</label>
@@ -460,11 +487,13 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
         <datalist id="process-suggestions">{nextProcesses.map((process) => <option key={process} value={process} />)}</datalist>
         <div className="pstep-list">{processSteps.map((step, index) => {
           const expanded = expandedStepId === step.id;
-          const linkedToDeadline = index === 0 && step.name.trim() === '서류 마감';
-          const keepStepDate = linkedToDeadline && !deadlineEdited && !deadline && step.date && !step.dateTbd;
+          const isDocument = index === 0 && step.name.trim() === '서류 마감';
+          const syncDate = isDocument && followsDeadline(step);
           const todos = step.todos || [];
           const openTodos = todos.filter((todo) => !todo.done).length;
-          const when = linkedToDeadline && !keepStepDate ? (alwaysOpen ? '상시 채용' : '마감 일시와 연동') : step.dateTbd || !step.date ? '날짜 미정' : step.timeTbd ? `${dateLabel(step.date.slice(0, 10))} · 시간 미정` : dateLabel(step.date);
+          const when = isDocument
+            ? syncDate ? deadline.replace('T', ' ') || '날짜 미정' : documentDate(step)
+            : step.dateTbd || !step.date ? '날짜 미정' : step.timeTbd ? `${dateLabel(step.date.slice(0, 10))} · 시간 미정` : dateLabel(step.date);
           const label = step.name || `${index + 1}번째 단계`;
           return <div className={`pstep pstep-${processStepClass(step.status)} ${expanded ? 'expanded' : ''}`} key={step.id}>
             <div className="pstep-main">
@@ -475,7 +504,10 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
               <button type="button" className="pstep-remove" aria-label={`${label} 삭제`} onClick={() => setProcessSteps((steps) => steps.filter((item) => item.id !== step.id))}>×</button>
             </div>
             {expanded && <div className="pstep-detail">
-              {linkedToDeadline ? <p className="pstep-note">{keepStepDate ? '공고 마감이 비어 있어 기존 서류 날짜를 유지합니다.' : '첫 단계 ‘서류 마감’은 위의 서류 마감 일시로 저장됩니다.'}</p> : <div className="pstep-date">
+              {isDocument ? <p className="pstep-note">{syncDate ? '위의 서류 마감 일시로 저장합니다.'
+                : ['완료', '취소'].includes(step.status) ? '이미 끝난 단계의 날짜는 그대로 둡니다.'
+                : canAlign ? '위에서 공고 마감에 맞추거나 현재 날짜를 유지할 수 있습니다.'
+                : '이 창에서 마감을 바꾸면 서류 날짜도 바뀝니다.'}</p> : <div className="pstep-date">
                 {step.dateTbd ? <span className="process-date-placeholder">아직 정해지지 않음</span> : step.timeTbd ? <DateInput aria-label={`${label} 날짜`} type="date" value={step.date.slice(0, 10)} onChange={(event) => updateProcessStep(step.id, { date: event.target.value })} /> : <DateTimeInput ariaLabel={`${label} 일시`} value={dateTimeInputValue(step.date)} onChange={(value) => updateProcessStep(step.id, { date: value })} />}
                 <div className="pstep-date-options"><label><input type="checkbox" checked={Boolean(step.dateTbd)} onChange={(event) => updateProcessStep(step.id, { dateTbd: event.target.checked, timeTbd: event.target.checked ? false : step.timeTbd, date: '' })} /> 날짜 미정</label><label><input type="checkbox" disabled={Boolean(step.dateTbd)} checked={!step.dateTbd && Boolean(step.timeTbd)} onChange={(event) => updateProcessStep(step.id, { timeTbd: event.target.checked, date: event.target.checked ? step.date.slice(0, 10) : step.date ? `${step.date.slice(0, 10)}T00:00` : '' })} /> 시간 미정</label></div>
               </div>}
