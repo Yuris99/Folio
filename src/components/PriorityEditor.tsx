@@ -27,7 +27,7 @@ function Tip({ children }: { children: ReactNode }) {
 }
 
 // expectedOnly: 추천 공고 추가처럼 추천한 쪽이 채우는 곳. 직무선호도는 예상값만 받고, 내 직무선호도는 지원 건에서 정합니다.
-export function PriorityEditor({ value, onChange, job, status, profile, description, expectedOnly = false }: { value: PriorityInput; onChange: Dispatch<SetStateAction<PriorityInput>>; job: Pick<Job, 'deadline' | 'alwaysOpen'>; status: string; profile?: Profile; description?: string; expectedOnly?: boolean }) {
+export function PriorityEditor({ value, onChange, job, status, profile, description, collapsible = false, expectedOnly = false }: { value: PriorityInput; onChange: Dispatch<SetStateAction<PriorityInput>>; job: Pick<Job, 'deadline' | 'alwaysOpen'>; status: string; profile?: Profile; description?: string; collapsible?: boolean; expectedOnly?: boolean }) {
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [message, setMessage] = useState('');
@@ -72,7 +72,7 @@ export function PriorityEditor({ value, onChange, job, status, profile, descript
     setMessage(`AI 평가 ${filled}개 항목을 채웠어요. 비어 있는 항목은 근거가 부족한 거예요.`);
   }
 
-  return <section className="prio-editor">
+  const editor = <section className="prio-editor">
     <div className="prio-summary">
       <div><span className="prio-title">지원 우선순위<Tip><b>계산 방법</b><p>지원 가치 100점 = 항목 배점 × 단계 비율(5=100%, 4=85%, 3=65%, 2=40%, 1=15%). 비운 항목은 3단계로 계산해요.</p><p>등급: {PRIORITY_THRESHOLDS.TOP}+ 최우선 · {PRIORITY_THRESHOLDS.ACTIVE}+ 적극 지원 · {PRIORITY_THRESHOLDS.REVIEW}+ 지원 검토 · {PRIORITY_THRESHOLDS.LATER}+ 후순위</p><p>등급과 정렬은 지원 가치에 마감 보너스를 더한 점수로 정해요: {DEADLINE_BONUS_RULES.map((rule) => `${rule.label} +${rule.bonus}`).join(' · ')}</p></Tip></span><small>{breakdown.missing.length ? `미입력 ${breakdown.missing.length}개는 보통으로 계산` : '모든 항목 입력됨'}</small></div>
       <strong className={`prio-total priority-${priorityClass(breakdown.final)}`}>{breakdown.final}<small>점 · {getPriorityLabel(breakdown.final)}</small>{breakdown.deadline > 0 && <em>가치 {breakdown.value} + 마감 {breakdown.deadline}</em>}</strong>
@@ -111,4 +111,9 @@ export function PriorityEditor({ value, onChange, job, status, profile, descript
       {suggestion?.check && <p className="prio-ai-message">확인할 것: {suggestion.check}</p>}
     </div>
   </section>;
+  if (!collapsible) return editor;
+  return <details className="application-section">
+    <summary>점수 평가<small>{PRIORITY_CRITERIA.length - breakdown.missing.length}/{PRIORITY_CRITERIA.length} 입력 · {breakdown.final}점 {getPriorityLabel(breakdown.final)}</small></summary>
+    {editor}
+  </details>;
 }

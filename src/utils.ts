@@ -169,7 +169,6 @@ export function isRejected(status: string): boolean {
 }
 
 export function matchesApplicationTab(status: string, tab: string): boolean {
-  if (isRejected(status)) return tab === "불합격";
   return tab === "전체" || normalizedApplicationStatus(status) === tab;
 }
 

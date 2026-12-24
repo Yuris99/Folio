@@ -1,5 +1,8 @@
 import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, ConsultationRecord, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, SupportDocument, TaskItem, User, VaultNote, Workspace } from './types';
 
+// 새 지원에서는 기존 공고의 마감과 URL을 유지하려고 두 필드를 생략할 수 있습니다.
+type CreateApplicationPayload = Omit<ApplicationPayload, 'url' | 'deadline'> & Partial<Pick<ApplicationPayload, 'url' | 'deadline'>>;
+
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 const requestTimeoutMs = Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS || 15000);
 
@@ -93,7 +96,7 @@ export const api = {
   createJob: (payload: Omit<Job, 'id'>) => request<Job>('/jobs', json('POST', payload)),
   updateJob: (id: string, payload: Partial<Job>) => request<Job>(`/jobs/${id}`, json('PATCH', payload)),
   analyzeJob: (payload: Pick<Job, 'company' | 'role' | 'deadline' | 'url' | 'description'>) => request<{ skills: string[] }>('/ai/jobs/analyze', json('POST', payload)),
-  createApplication: (payload: ApplicationPayload) => request<Application>('/applications', json('POST', payload)),
+  createApplication: (payload: CreateApplicationPayload) => request<Application>('/applications', json('POST', payload)),
   updateApplication: (id: string, payload: Partial<ApplicationPayload>) => request<Application>(`/applications/${id}`, json('PATCH', payload)),
   advanceApplication: (id: string, payload: { result?: '합격' | '불합격'; reason?: string } = {}) => request<{ application: Application; completed: { name: string; result: string }; next: { name: string; date: string } | null }>(`/applications/${id}/advance`, json('POST', payload)),
   restoreApplication: (id: string) => request<Application>(`/applications/${id}/restore`, { method: 'POST' }),

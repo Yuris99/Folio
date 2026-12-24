@@ -636,6 +636,26 @@ input:focus, textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 
 .app-page-link.disabled { border-color: var(--line); background: transparent; color: var(--faint); cursor: default; }
 .app-controls { grid-template-columns: minmax(88px,1fr) 34px; }
 .application-modal-actions > span { flex: 1; }
+.application-options { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.application-basics small { color: var(--muted); }
+.application-form .retained-value { display: block; margin-top: 5px; color: var(--text-2); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.application-section { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius); }
+.application-section:first-of-type { margin-top: 18px; }
+.application-section > summary { display: flex; align-items: center; gap: 10px; padding: 13px 14px; min-height: 46px; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--text); list-style: none; }
+.application-section > summary::-webkit-details-marker { display: none; }
+.application-section > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: inherit; }
+.application-section > summary small { flex: 1; text-align: right; color: var(--muted); font-size: 12px; font-weight: 500; }
+.application-section > summary::after { content: ''; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-1px, -1px); }
+.application-section[open] { padding: 0 14px 14px; }
+.application-section[open] > summary { margin-inline: -14px; border-bottom: 1px solid var(--line); }
+.application-section[open] > summary::after { transform: rotate(225deg); }
+.application-section > .prio-editor { border: 0; padding: 0; background: transparent; }
+.application-section input { scroll-margin-block: 75px; }
+@media (max-width: 680px) {
+  .application-form > .form-grid > label, .application-form > label, .application-options > label { margin-top: 10px; }
+  .application-section > summary { padding-block: 10px; }
+  .application-section > summary small { max-width: 70%; margin-left: auto; }
+}
 .datetime-24 { width: 100%; display: grid; grid-template-columns: minmax(160px, 1fr) 54px 54px; gap: 4px; }
 .datetime-24 input, .datetime-24 select { min-width: 0; width: 100%; }
 .datetime-24 select { padding-right: 5px; padding-left: 5px; appearance: none; background-image: none; text-align: center; }
