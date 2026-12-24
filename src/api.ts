@@ -1,4 +1,4 @@
-import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, User, Workspace } from './types';
+import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, User, Workspace } from './types';
 
 // 새 지원에서는 기존 공고의 마감과 URL을 유지하려고 두 필드를 생략할 수 있습니다.
 type CreateApplicationPayload = Omit<ApplicationPayload, 'url' | 'deadline'> & Partial<Pick<ApplicationPayload, 'url' | 'deadline'>>;
@@ -57,7 +57,6 @@ export const api = {
   deleteDiscoveredJob: (id: string) => request<void>(`/discovery/postings/${id}`, { method: 'DELETE' }),
   setDiscoveredJobTags: (id: string, tags: string[]) => request<DiscoveredJob>(`/discovery/postings/${id}`, json('PATCH', { tags })),
   restoreDiscoveredJob: (id: string) => request<DiscoveredJob>(`/discovery/postings/${id}`, json('PATCH', { hidden: false })),
-  saveDiscoveredJob: (id: string) => request<Job>(`/discovery/postings/${id}/save`, { method: 'POST' }),
   decideDiscoveredJob: (id: string, payload: { decision: 'registered' | 'rejected'; reasons: string[]; note: string }) => request<{ posting: DiscoveredJob; job: Job | null; application: Application | null }>(`/discovery/postings/${id}/decision`, json('POST', payload)),
   createWatchCompany: (payload: WatchCompanyPayload) => request<WatchCompany>('/watch-companies', json('POST', payload)),
   updateWatchCompany: (id: string, payload: Partial<WatchCompanyPayload>) => request<WatchCompany>(`/watch-companies/${id}`, json('PATCH', payload)),
@@ -80,9 +79,7 @@ export const api = {
   importCareerData: (payload: unknown) => request<{ workspace: Workspace; imported: { profileFields: number; profileItems: number; facts: number; skippedDuplicates: number } }>('/career-import', json('POST', payload)),
   importChatData: (payload: unknown) => request<{ workspace: Workspace; imported: { total: number; skippedDuplicates: number } }>('/chat-import', json('POST', payload)),
   deleteAccount: () => request<void>('/account', { method: 'DELETE' }),
-  resetWorkspace: () => request<Workspace>('/workspace/reset', { method: 'POST' }),
   updateProfile: (payload: Profile) => request<Profile>('/profile', json('PUT', payload)),
-  createCareerStory: (payload: Omit<CareerStory, 'id'>) => request<CareerStory>('/career-stories', json('POST', payload)),
   createCareerSource: (payload: Omit<CareerSource, 'id' | 'status' | 'createdAt' | 'extractedAt'>) => request<CareerSource>('/career-sources', json('POST', payload)),
   extractCareerSource: (id: string) => request<{ source: CareerSource; facts: CareerFact[] }>(`/career-sources/${id}/extract`, json('POST')),
   deleteCareerSource: (id: string) => request<void>(`/career-sources/${id}`, { method: 'DELETE' }),
@@ -102,7 +99,6 @@ export const api = {
   deleteInterview: (id: string) => request<void>(`/interviews/${id}`, { method: 'DELETE' }),
   uploadFile: (payload: { name: string; type: string; data: string }) => request<Attachment>('/files', json('POST', payload)),
   renameFile: (id: string, name: string) => request<Attachment>(`/files/${id}`, json('PATCH', { name })),
-  deleteFile: (id: string) => request<void>(`/files/${id}`, { method: 'DELETE' }),
   fileUrl: (id: string) => `${apiBaseUrl}/files/${id}`
 };
 

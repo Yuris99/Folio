@@ -381,12 +381,6 @@ button { color: inherit; }
 .focus-tags i { margin-right: 9px; color: var(--faint); font-size: 12px; font-style: normal; }
 .action-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .action-head h2 { margin: 0; font-size: 21px; }
-.editorial-task { display: grid; grid-template-columns: 22px 20px 1fr auto; align-items: center; gap: 6px; padding: 9px 0; border-top: 1px solid var(--line); cursor: pointer; }
-.editorial-task > b { color: var(--faint); font-size: 12px; font-weight: 400; }
-.editorial-task input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
-.editorial-task span { font-size: 12px; }
-.editorial-task time { color: var(--accent-text); font-size: 12px; }
-.editorial-task.done span { color: var(--faint); text-decoration: line-through; }
 .deadline-rail { display: none; }
 
 /* Lists and detail */
@@ -587,7 +581,7 @@ input:focus, textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 
   .app-company small, .app-next small, .app-date small { font-size: 12px; }
   .app-next, .app-date { font-size: 14px; }
   .status, .tag, .deadline { font-size: 12px; }
-  .career-card p, .posting-card p, .source-main p, 
+  .career-card p, .posting-card p, .source-main p,
   .fact-description, .empty-state p, .vault-empty p { font-size: 14px; }
 }
 
@@ -776,11 +770,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .match { text-align: right; }
 .match b { color: var(--accent-text); font-size: 14px; }
 .match small { display: block; }
-.task-list { display: grid; gap: 3px; }
-.task { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; margin: 0; padding: 9px 3px; color: var(--text); font-size: 12px; cursor: pointer; }
-.task input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
-.task time { color: var(--accent-text); font-size: 12px; }
-.task.done span { color: var(--faint); text-decoration: line-through; }
 .progress-wrap { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }
 .progress-label { display: flex; justify-content: space-between; margin-bottom: 7px; color: var(--muted); font-size: 12px; }
 .progress { height: 6px; overflow: hidden; border-radius: 6px; background: var(--panel-hover); }
@@ -1314,18 +1303,18 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 /* Keep accessibility sizing authoritative over page-specific compact styles. */
 .source-main p, .source-controls button, .fact-actions button, .vault-data-management button,
 .vault-panel-head p, .vault-empty p, .identity-card p, .canonical-resume-head p,
-.career-profile-hero p,   
+.career-profile-hero p,
 .import-page-step p, .import-big-grid small, .analysis-overview p, .analysis-grid ul,
 .fact-content p, .fact-description, .fact-achievement, .guide-flow small, .guide-example p,
 .guide-privacy p, .form-help { font-size: 12px; }
 .source-title strong, .canonical-item strong, .review-drawer-head span b,
- .fact-content h3 { font-size: 14px; }
+.fact-content h3 { font-size: 14px; }
 .source-controls button, .fact-actions button, .vault-data-management button,
- .record-file button { min-height: 38px; padding: 8px 10px; font-size: 12px; }
+.record-file button { min-height: 38px; padding: 8px 10px; font-size: 12px; }
 .vault-overview button, .resume-category-row button, .import-big-grid button,
 .canonical-item, .fact-card { min-height: 44px; }
- .format-choice button { min-height: 38px; font-size: 12px; }
-  .fact-meta span, .fact-meta em, .fact-status,
+.format-choice button { min-height: 38px; font-size: 12px; }
+.fact-meta span, .fact-meta em, .fact-status,
 .analysis-overview b, .analysis-sources a, .export-summary span, .export-summary small,
 .preview-head small, .vault-data-management { font-size: 11px; }
 .application-row, .interview-row { min-height: 72px; }
@@ -1374,7 +1363,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .job-editor-actions > label:not(:first-child) { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); white-space: nowrap; }
 .job-editor-actions input { margin: 0; min-height: 38px; }
 .job-editor-actions .text-button { flex: 0 0 auto; margin: 0; }
-.md-task { color: var(--muted); }.job-root-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 18px 42px 32px; border-top: 1px solid var(--line); }.job-root-actions a { text-decoration: none; }
+.job-root-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 18px 42px 32px; border-top: 1px solid var(--line); }.job-root-actions a { text-decoration: none; }
 
 @media (max-width: 680px) {
   .main { width: 100%; margin-left: 0; padding-bottom: 82px; }
@@ -1459,7 +1448,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .application-summary span, .app-company small, .app-next small, .app-date small,
   .status, .tag, .deadline { font-size: 12px; }
   .app-company strong { font-size: 15px; }
-  .career-card p, .posting-card p, .source-main p, 
+  .career-card p, .posting-card p, .source-main p,
   .fact-description, .empty-state p, .vault-empty p { font-size: 14px; }
 }
 
@@ -2088,8 +2077,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .process-todos > label > input[type="checkbox"] { width: 16px; min-height: 16px; margin: 0; }
 .process-todos > label > input:not([type="checkbox"]) { min-height: 34px; margin: 0; }
 .process-todos > small { display: block; margin-top: 6px; color: var(--faint); font-size: 12px; }
-.task.process-task > span b, .task.process-task > span small { display: block; }
-.task.process-task > span small { margin-top: 2px; color: var(--faint); font-size: 12px; }
 
 @media (max-width: 680px) {
   .process-date-options, .process-todos { grid-column: 2 / -1; }
@@ -2700,8 +2687,7 @@ select { padding-right: 32px; appearance: none; background-image: url("data:imag
   .home-urgent-deadlines > div:first-child strong { font-size: 14px; }
   .home-urgent-deadlines > div:first-child small, .home-urgent-deadlines button span small, .home-urgent-deadlines button span time, .home-urgent-deadlines button > em { font-size: 12px; }
   .home-record small, .home-record-rate > span { font-size: 12px; }
-  .home-job-list small, .home-job-list time, .task time { font-size: 12px; }
-  .task { font-size: 13.5px; }
+  .home-job-list small, .home-job-list time { font-size: 12px; }
   .home-calendar-card .section-head small { font-size: 12px; }
 }
 .job-vault-toolbar { grid-template-columns: minmax(220px, 1fr) 170px 170px; margin-bottom: 14px; }
