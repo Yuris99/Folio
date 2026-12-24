@@ -49,3 +49,9 @@ test('신규 Compose는 허용 계정을 요구하고 기존 NAS는 호환 유�
   assert.match(fs.readFileSync('compose.yaml','utf8'),/FOLIO_ALLOWED_EMAILS:\s*"?\$\{FOLIO_ALLOWED_EMAILS:\?/);
   assert.match(fs.readFileSync('compose.nas.yaml','utf8'),/\$\{FOLIO_ALLOWED_EMAILS:-\}/);
 });
+
+test('보안 제보 안내에서 GitHub 비공개 경로 안내',()=>{
+  const policy=fs.readFileSync('SECURITY.md','utf8');
+  assert.match(policy,/Report a vulnerability/);
+  assert.match(policy,/https:\/\/docs\.github\.com\//);
+});
