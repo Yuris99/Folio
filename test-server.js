@@ -52,28 +52,26 @@ async function checkApplicationReads(callTool, cookie, userId) {
     const after = stored(id);
     assert.deepEqual(summary(after), summary(before), label + ' 상세 조회 뒤 저장값');
     assert.deepEqual(summary(detail), [name, expected ? name : before.next, date], label + ' 상세');
-    // Only the existing automatic completion may change a step on first read.
+    // Compute past steps for display only.
     const steps = before.processSteps.map((step, i) => {
       if (step.date !== past || step.dateTbd || ['완료', '취소'].includes(step.status)) return step;
-      const updatedAt = after.processSteps[i].updatedAt;
-      assert.ok(updatedAt, label);
-      return { ...step, status: '완료', updatedAt };
+      return { ...step, status: '완료' };
     });
-    assert.deepEqual(after, { ...before, processSteps: steps }, label + ' 자동 완료');
+    assert.deepEqual(after, before, label + ' 조회는 단계를 변경하지 않음');
     assert.deepEqual(detail.processSteps, steps, label);
-    batch.push({ label, id, after, name: name || before.next || '', date });
+    batch.push({ label, id, after, steps, name: name || before.next || '', date });
   }
   async function verifyBatch() {
     const list = (await callTool('folio_list', { section: 'applications' })).structuredContent.items;
     const active = (await callTool('folio_overview')).structuredContent.activeApplications;
     const bootstrap = (await json('/api/v1/bootstrap', {}, cookie)).data.data;
-    for (const { label, id, after, name, date } of batch) {
+    for (const { label, id, after, steps, name, date } of batch) {
       for (const rows of [list, active]) {
         const row = rows.find(item => item.id === id);
         if (rows === active && after.status === '불합격') assert.equal(row, undefined, label);
         else assert.deepEqual([row.nextProcess, row.nextDate], [name, date], label + ' 목록·현황');
       }
-      assert.deepEqual(bootstrap.applications.find(item => item.id === id), after, label + ' 화면 조회');
+      assert.deepEqual(bootstrap.applications.find(item => item.id === id), { ...after, processSteps: steps }, label + ' 화면 조회');
       assert.deepEqual(stored(id), after, label + ' 다시 조회한 뒤 저장값');
       checked++;
     }
@@ -366,7 +364,10 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.ok(archivedWorkspace.jobs.some(item=>item.id===linkedJob.id));
     const archivedApplication=archivedWorkspace.archivedApplications.find(item=>item.id===applicationId);
     assert.equal(archivedApplication.status,completedApplication.status);
-    assert.deepEqual(archivedApplication.processSteps,completedApplication.processSteps);
+    assert.deepEqual(archivedApplication.processSteps,[
+      {id:'past-step',name:'지난 전형',date:'2020-01-01T09:00',status:'예정'},
+      {id:'unknown-step',name:'일정 미정 전형',date:'',dateTbd:true,status:'예정'}
+    ]);
     assert.equal(archivedApplication.applicationFitScore,25);
     assert.equal((await json('/api/v1/account/export',{},cookie)).data.data.workspace.archivedApplications[0].id,applicationId);
     const restoreUrl='/api/v1/applications/'+applicationId+'/restore';
@@ -374,7 +375,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(restored.response.status,200);
     assert.equal(restored.data.data.id,applicationId);
     assert.equal(restored.data.data.rejectionReason,'직무 경험 부족 — 다음 지원 전 보완');
-    assert.deepEqual(restored.data.data.processSteps,completedApplication.processSteps);
+    assert.deepEqual(restored.data.data.processSteps,archivedApplication.processSteps);
     const restoredWorkspace=(await json('/api/v1/bootstrap',{},cookie)).data.data;
     assert.ok(restoredWorkspace.applications.some(item=>item.id===applicationId));
     assert.equal(restoredWorkspace.archivedApplications.length,0);

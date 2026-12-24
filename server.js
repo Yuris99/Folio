@@ -101,7 +101,7 @@ function careerFact(category,title,organization='',period='',description='',achi
 }
 function ensureCareerVault(workspace) {
   if(workspace.careerVaultVersion===1&&Array.isArray(workspace.careerSources)&&Array.isArray(workspace.careerFacts))return false;
-  workspace.careerSources=(workspace.attachments||[]).map(file=>({id:uid(),name:file.name,type:'resume',attachmentId:file.id,status:'ready',createdAt:file.createdAt||now()}));
+  if(!Array.isArray(workspace.careerSources))workspace.careerSources=(workspace.attachments||[]).map(file=>({id:uid(),name:file.name,type:'resume',attachmentId:file.id,status:'ready',createdAt:file.createdAt||now()}));
   const p=workspace.profile||{}, facts=[];
   for(const item of p.educations||[])if(item.school)facts.push(careerFact('education',item.school,item.major,[item.startDate,item.endDate].filter(Boolean).join(' ~ '),[item.degree,item.status,item.gpa,item.description].filter(Boolean).join(' · ')));
   for(const item of p.experiences||[])if(item.company||item.position)facts.push(careerFact('experience',item.position||item.company,item.company,[item.startDate,item.endDate].filter(Boolean).join(' ~ '),[item.department,item.employmentType,item.description].filter(Boolean).join(' · '),item.achievements));
@@ -110,25 +110,17 @@ function ensureCareerVault(workspace) {
   for(const item of p.languages||[])if(item.name)facts.push(careerFact('language',item.name,'',item.acquiredDate,[item.level,item.score].filter(Boolean).join(' · ')));
   for(const item of p.awards||[])if(item.name)facts.push(careerFact('activity',item.name,item.issuer,item.date,item.description));
   if((p.skills||[]).length)facts.push(careerFact('skill','보유 기술','','','검증된 기술 및 도구','',p.skills));
-  workspace.careerFacts=facts;
+  if(!Array.isArray(workspace.careerFacts))workspace.careerFacts=facts;
   workspace.careerVaultVersion=1;
   return true;
 }
-function dedupeJobs(workspace){
-  const jobs=Array.isArray(workspace.jobs)?workspace.jobs:[],seen=new Map(),remap=new Map(),unique=[];let changed=false;
-  const keyOf=job=>`${String(job.company||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()}|${String(job.role||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()}${job.discoveryPostingId?'|discovered:'+job.discoveryPostingId:''}`;
-  for(const job of jobs){const key=keyOf(job),existing=seen.get(key);if(!key.replace('|','')||!existing){seen.set(key,job);unique.push(job);continue;}changed=true;remap.set(job.id,existing.id);for(const field of ['location','deadline','url','description','coverImage'])if(!existing[field]&&job[field])existing[field]=job[field];existing.skills=[...new Set([...(existing.skills||[]),...(job.skills||[])])];existing.pages=[...(existing.pages||[]),...(job.pages||[])];existing.attachmentIds=[...new Set([...(existing.attachmentIds||[]),...(job.attachmentIds||[])])];}
-  if(changed){workspace.jobs=unique;for(const application of [...(workspace.applications||[]),...(workspace.archivedApplications||[])])if(remap.has(application.jobId))application.jobId=remap.get(application.jobId);}
-  return changed;
-}
-
 function completePastProcessSteps(workspace, reference = Date.now()) {
   let changed=false;
   for(const application of workspace.applications||[])for(const step of application.processSteps||[]){
     if(!step.date||step.dateTbd||['완료','취소'].includes(step.status))continue;
     const raw=String(step.date);
     const target=/^\d{4}-\d{2}-\d{2}$/.test(raw)||step.timeTbd?new Date(`${raw.slice(0,10)}T23:59:59+09:00`):new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw)?raw:`${raw}:00+09:00`);
-    if(!Number.isNaN(target.getTime())&&target.getTime()<reference){step.status='완료';step.updatedAt=now();changed=true;}
+    if(!Number.isNaN(target.getTime())&&target.getTime()<reference){step.status='완료';changed=true;}
   }
   return changed;
 }
@@ -519,8 +511,12 @@ async function api(req,res,url) {
   if(!Array.isArray(w.consultations))w.consultations=[];
   const discoveryState=discovery.ensureDiscovery(w);
   const watchItems=watch.ensureWatch(w);
-  const vaultChanged=ensureCareerVault(w),jobsChanged=dedupeJobs(w);if(vaultChanged||jobsChanged)saveDb();
-  if(method==='GET'&&route==='/api/v1/bootstrap'){if(completePastProcessSteps(w))saveDb();return ok(res,{...w,discovery:{items:discoveryState.items.map(item=>discovery.postingView(w,item))}});}
+  if(ensureCareerVault(w))saveDb();
+  if(method==='GET'&&route==='/api/v1/bootstrap'){
+    // Keep the historical auto-completion view without rewriting the original records.
+    const applications = structuredClone(w.applications || []);
+    completePastProcessSteps({applications});
+    return ok(res,{...w,applications,discovery:{items:discoveryState.items.map(item=>discovery.postingView(w,item))}});}
   if(method==='GET'&&route==='/api/v1/discovery/status')return ok(res,{items:discoveryState.items.map(item=>discovery.postingView(w,item))});
   if(method==='GET'&&route==='/api/v1/ai-keys')return ok(res,(user.aiKeys||[]).map(aiKeyView));
   const aiKeyMatch=route.match(/^\/api\/v1\/ai-keys\/([^/]+)$/);
@@ -717,7 +713,10 @@ async function api(req,res,url) {
   if(advanceMatch&&method==='POST'){
     const item=w.applications.find(x=>x.id===advanceMatch[1]);if(!item)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');
     if(payload.result!==undefined&&!['합격','불합격'].includes(payload.result))return fail(res,400,'result는 합격 또는 불합격이어야 합니다.','INVALID_RESULT');
-    const result=advanceApplication(item,payload);if(!result)return fail(res,409,'넘길 전형 단계가 없습니다. 먼저 전형 단계를 등록해 주세요.','NO_PROCESS_STEP');
+    const draft = structuredClone(item);
+    completePastProcessSteps({applications:[draft]});
+    const result=advanceApplication(draft,payload);if(!result)return fail(res,409,'넘길 전형 단계가 없습니다. 먼저 전형 단계를 등록해 주세요.','NO_PROCESS_STEP');
+    Object.assign(item,draft);
     saveDb();return ok(res,result);
   }
   const restoreMatch=route.match(/^\/api\/v1\/applications\/([^/]+)\/restore$/);

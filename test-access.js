@@ -65,3 +65,9 @@ test('프록시 뒤의 개발 데모 로그인 차단', async t => {
   assert.ok((await fixture(t,database(),{NODE_ENV:'development'})).ready);
   assert.equal((await request('auth/google',{'X-Forwarded-For':'192.0.2.1'})).status,403);
 });
+test('일치하는 허용 계정과 보존된 기록', async t => {
+  assert.ok((await fixture(t,database(),{FOLIO_ALLOWED_EMAILS:'other@example.org, TESTER@EXAMPLE.ORG'})).ready);
+  assert.equal((await request('bootstrap')).status,200);
+  const {data} = await (await request('account/export')).json();
+  for (const k of Object.keys(workspace)) assert.deepEqual(data.workspace[k],workspace[k],k);
+});
