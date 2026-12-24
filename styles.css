@@ -3621,3 +3621,8 @@ input, textarea, select { color: var(--text); }
 .folio-settings details { border-top: 1px solid var(--line); }
 .folio-settings summary { cursor: pointer; padding: 14px 0; }
 .folio-settings pre { white-space: pre-wrap; font: inherit; line-height: 1.7; }
+
+.watch-fold { margin: 0 0 16px; }
+.watch-fold .watch-howto { margin-top: 10px; flex-wrap: wrap; }
+.watch-fold .watch-howto > div { flex: 1 1 280px; }
+@media (max-width: 600px) { .watch-fold .watch-howto > div { flex-basis: auto; } }

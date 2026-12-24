@@ -1,4 +1,4 @@
-export type View = 'settings' | 'home' | 'applications' | 'calendar' | 'career' | 'imports' | 'jobs' | 'recommendations' | 'watch' | 'interviews' | 'stats';
+export type View = 'settings' | 'home' | 'applications' | 'calendar' | 'career' | 'imports' | 'jobs' | 'recommendations' | 'interviews' | 'stats';
 
 export interface User {
   id: string;

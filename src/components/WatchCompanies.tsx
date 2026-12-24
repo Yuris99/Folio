@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type WatchCompanyPayload } from '../api';
-import { EmptyState, PageHead } from '../components/Common';
-import { Modal } from '../components/Modal';
+import { EmptyState } from './Common';
+import { Modal } from './Modal';
 import type { Mutation } from '../hooks/useFolio';
 import { isClosedRecommendation, isRegisteredRecommendation } from '../recommendations';
 import type { DiscoveredJob, View, WatchCompany, Workspace } from '../types';
@@ -23,7 +23,7 @@ function postingState(item: DiscoveredJob, seenAt: string) {
 const stateOrder = ['new', 'pending', 'done', 'muted'];
 const byState = (seenAt: string) => (a: DiscoveredJob, b: DiscoveredJob) => stateOrder.indexOf(postingState(a, seenAt).tone) - stateOrder.indexOf(postingState(b, seenAt).tone) || (b.discoveredAt || '').localeCompare(a.discoveredAt || '');
 
-export function WatchPage({ workspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
+export function WatchCompanies({ workspace, navigate, mutate, openPosting }: { openPosting: (id: string) => void; workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
   // Keep the "new" marks for this visit even after the server records that the list was opened.
   const [seenAt] = useState(workspace.watchSeenAt);
   const [editing, setEditing] = useState<WatchCompany | 'new' | null>(null);
@@ -38,12 +38,6 @@ export function WatchPage({ workspace, navigate, mutate }: { workspace: Workspac
     void mutate('새 공고 확인', api.markWatchSeen).catch(() => { marked.current = false; });
   }, [workspace, mutate]);
 
-  function openPosting(id: string) {
-    const url = new URL(window.location.href);
-    url.searchParams.set('posting', id);
-    window.history.replaceState(null, '', url);
-    navigate('recommendations');
-  }
   async function save(value: WatchCompanyPayload) {
     setBusy(true); setError('');
     try {
@@ -63,11 +57,11 @@ export function WatchPage({ workspace, navigate, mutate }: { workspace: Workspac
   // Companies with new postings come first; otherwise the most recently added.
   const companies = [...workspace.watchCompanies].sort((a, b) => freshCount(b) - freshCount(a));
   return <>
-    <PageHead title="관심 기업" description="지켜볼 회사를 넣어 두면 연결된 AI가 채용 페이지를 확인해 새 공고를 추천 공고에 넣습니다. 새 공고는 이 화면과 홈, 메뉴에 표시됩니다." actions={<button className="button primary" onClick={() => { setError(''); setEditing('new'); }}>+ 관심 기업</button>} />
     <div className="watch-howto">
-      <div><strong>{newCount ? `새 공고 ${newCount}개가 들어왔어요.` : 'AI에게 새 공고 확인을 맡기세요.'}</strong>
-        <span>Claude Code에서 <code>/mcp__folio__check_watch_companies</code>를 부르거나 “Folio 관심 기업 새 공고 확인해 줘”라고 말하면 됩니다. 매일 정해진 시간에 돌리도록 예약해 둘 수도 있어요.</span></div>
-      <button className="button" onClick={() => navigate('imports')}>AI 연결하기</button>
+      <div><strong>{newCount ? `새 공고 ${newCount}건` : '관심 기업 관리'}</strong>
+        <span>회사와 직무를 기록하세요. 자동 수집은 제공하지 않습니다. 연결한 AI에 따로 확인을 요청할 수 있습니다.</span></div>
+      <button className="button" onClick={() => navigate('imports')}>AI 연결 안내</button>
+      <button className="button primary" onClick={() => { setError(''); setEditing('new'); }}>+ 관심 기업</button>
     </div>
     {error && !editing && <p className="discovery-notice error" role="alert">{error}</p>}
     {companies.length ? <div className="watch-grid">{companies.map(company => {
@@ -87,7 +81,7 @@ export function WatchPage({ workspace, navigate, mutate }: { workspace: Workspac
         </li>; })}{postings.length > 5 && <li className="watch-more">외 {postings.length - 5}개는 추천 공고에서 볼 수 있어요.</li>}</ul>
           : <p className="watch-empty">아직 들어온 공고가 없어요.</p>}
       </article>;
-    })}</div> : <EmptyState title="관심 기업이 없습니다." description="회사 이름과 채용 페이지를 넣어 두면, AI가 확인할 때 그 회사의 새 공고를 찾아 알려 줍니다." action={<button className="button" onClick={() => setEditing('new')}>+ 관심 기업</button>} />}
+    })}</div> : <EmptyState title="관심 기업이 없습니다." description="회사명만으로 추가할 수 있습니다." />}
     {editing && <WatchForm company={editing === 'new' ? null : editing} busy={busy} error={error} onClose={() => { setEditing(null); setError(''); }} onSave={value => void save(value)} />}
   </>;
 }

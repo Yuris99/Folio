@@ -13,12 +13,11 @@ import { ProfilePage } from './pages/ProfilePage';
 import { ImportsPage } from './pages/ImportsPage';
 import { StatsPage } from './pages/StatsPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { WatchPage } from './pages/WatchPage';
 import type { View } from './types';
 
-const views: View[] = ['settings', 'home', 'applications', 'calendar', 'career', 'imports', 'jobs', 'recommendations', 'watch', 'interviews', 'stats'];
+const views: View[] = ['settings', 'home', 'applications', 'calendar', 'career', 'imports', 'jobs', 'recommendations', 'interviews', 'stats'];
 
-const legacyViews: Record<string, View> = { tasks: 'calendar', documents: 'applications', consultations: 'settings', vault: 'settings', };
+const legacyViews: Record<string, View> = { watch: 'recommendations', tasks: 'calendar', documents: 'applications', consultations: 'settings', vault: 'settings', };
 function viewFromUrl(): View {
   const value = new URLSearchParams(window.location.search).get('view');
   if (value && Object.hasOwn(legacyViews, value)) return legacyViews[value];
@@ -34,7 +33,7 @@ export default function App() {
     if (next === 'home') url.searchParams.delete('view'); else url.searchParams.set('view', next);
     if (next !== 'applications') { url.searchParams.delete('status'); url.searchParams.delete('sort'); }
     if (next !== 'jobs') url.searchParams.delete('job');
-    if (next !== 'recommendations') url.searchParams.delete('posting');
+    if (next !== 'recommendations') { url.searchParams.delete('posting'); url.searchParams.delete('watch'); }
     for (const [key, value] of Object.entries(params || {})) url.searchParams.set(key, value);
     window.history.pushState(null, '', url);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -47,6 +46,7 @@ export default function App() {
       const old = url.searchParams.get('view');
       if (old && Object.hasOwn(legacyViews, old)) {
         url.searchParams.set('view', next);
+        if (old === 'watch') url.searchParams.set('watch', '1');
         window.history.replaceState(null, '', url);
       }
       setView(next);
@@ -68,7 +68,6 @@ export default function App() {
     imports: <ImportsPage mutate={folio.mutate} />,
     jobs: <JobsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     recommendations: <RecommendationsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
-    watch: <WatchPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     stats: <StatsPage workspace={folio.workspace} navigate={navigate} />,
     interviews: <InterviewsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />
   }[view];
