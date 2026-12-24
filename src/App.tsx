@@ -14,14 +14,16 @@ import { ProfilePage } from './pages/ProfilePage';
 import { ConsultationsPage } from './pages/ConsultationsPage';
 import { ImportsPage } from './pages/ImportsPage';
 import { StatsPage } from './pages/StatsPage';
-import { VaultPage } from './pages/VaultPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { WatchPage } from './pages/WatchPage';
 import type { View } from './types';
 
-const views: View[] = ['home', 'applications', 'documents', 'vault', 'calendar', 'career', 'imports', 'consultations', 'jobs', 'recommendations', 'watch', 'interviews', 'stats'];
+const views: View[] = ['settings', 'home', 'applications', 'documents', 'calendar', 'career', 'imports', 'consultations', 'jobs', 'recommendations', 'watch', 'interviews', 'stats'];
 
+const legacyViews: Record<string, View> = { vault: 'settings', };
 function viewFromUrl(): View {
   const value = new URLSearchParams(window.location.search).get('view');
+  if (value && Object.hasOwn(legacyViews, value)) return legacyViews[value];
   return views.includes(value as View) ? value as View : 'home';
 }
 
@@ -41,7 +43,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onPopState = () => setView(viewFromUrl());
+    const onPopState = () => {
+      const next = viewFromUrl();
+      const url = new URL(window.location.href);
+      const old = url.searchParams.get('view');
+      if (old && Object.hasOwn(legacyViews, old)) {
+        url.searchParams.set('view', next);
+        window.history.replaceState(null, '', url);
+      }
+      setView(next);
+    };
+    onPopState();
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -50,10 +62,10 @@ export default function App() {
   if (!folio.user) return <div className="login-screen"><section className="login-card"><span className="brand-mark login-mark">F</span><h1>취업 준비를<br />한곳에서 관리하세요.</h1><p>지원 현황, 일정, 회사별 문서와 내 이력서를 안전하게 연결합니다.</p>{folio.error && <div className="login-error">{folio.error}</div>}<button className="google-login" onClick={api.loginWithGoogle}><span>G</span> Google로 계속하기</button><small>로그인하면 서비스 이용약관과 개인정보 처리방침에 동의하게 됩니다.</small></section></div>;
 
   const page = {
+    settings: <SettingsPage workspace={folio.workspace} />,
     home: <HomePage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     applications: <ApplicationsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     documents: <DocumentsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
-    vault: <VaultPage workspace={folio.workspace} mutate={folio.mutate} />,
     calendar: <CalendarPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     career: <ProfilePage workspace={folio.workspace} mutate={folio.mutate} onDeleteAccount={folio.deleteAccount} />,
     consultations: <ConsultationsPage workspace={folio.workspace} mutate={folio.mutate} />,

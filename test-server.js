@@ -315,6 +315,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     const taskUpdated=await json(`/api/v1/tasks/${task.data.data.id}`,{method:'PATCH',body:JSON.stringify({done:true})},cookie);
     assert.equal(taskUpdated.data.data.done,true);
 
+    assert.equal((await json('/api/v1/vault-notes',{method:'POST',body:'{}'},cookie)).response.status,404);
     const interview=await json('/api/v1/interviews',{method:'POST',body:JSON.stringify({company:'테스트 회사',role:'개발자',date:'2026-09-03',type:'기술 면접',memo:'온라인'})},cookie);
     assert.equal(interview.response.status,201);
     const interviewUpdated=await json(`/api/v1/interviews/${interview.data.data.id}`,{method:'PATCH',body:JSON.stringify({memo:'본사 방문'})},cookie);
@@ -330,10 +331,6 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(document.response.status,201);
     assert.ok(document.data.data.content.length>20);
 
-    const vaultNote=await json('/api/v1/vault-notes',{method:'POST',body:JSON.stringify({title:'범용 프롬프트',content:'초안'})},cookie);
-    assert.equal(vaultNote.response.status,201);
-    const vaultNoteUpdated=await json(`/api/v1/vault-notes/${vaultNote.data.data.id}`,{method:'PUT',body:JSON.stringify({title:'범용 프롬프트',content:'수정한 프롬프트'})},cookie);
-    assert.equal(vaultNoteUpdated.data.data.content,'수정한 프롬프트');
 
     const invalidFile=await json('/api/v1/files',{method:'POST',body:JSON.stringify({name:'fake.pdf',type:'application/pdf',data:`data:application/pdf;base64,${Buffer.from('not-a-pdf').toString('base64')}`})},cookie);
     assert.equal(invalidFile.response.status,415);
@@ -349,7 +346,6 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(exported.data.data.format,'folio-export');
     assert.equal(exported.data.data.version,1);
     assert.equal(exported.data.data.workspace.attachments[0].name,'resume.pdf');
-    assert.equal(exported.data.data.workspace.vaultNotes[0].title,'범용 프롬프트');
     assert.equal('storageName' in exported.data.data.workspace.attachments[0],false);
     assert.match(exported.response.headers.get('content-disposition'),/attachment/);
 
@@ -393,8 +389,6 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.ok(conflictWorkspace.applications.some(item=>item.id===replacement.data.data.id));
     const interviewRemoved=await json(`/api/v1/interviews/${interview.data.data.id}`,{method:'DELETE'},cookie);
     assert.equal(interviewRemoved.response.status,204);
-    const vaultNoteRemoved=await json(`/api/v1/vault-notes/${vaultNote.data.data.id}`,{method:'DELETE'},cookie);
-    assert.equal(vaultNoteRemoved.response.status,204);
 
     // AI keys and Folio MCP
     const noName=await json('/api/v1/ai-keys',{method:'POST',body:JSON.stringify({name:' '})},cookie);
@@ -425,6 +419,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     const toolNames=listed.data.result.tools.map(item=>item.name);
     assert.ok(toolNames.includes('folio_overview')&&toolNames.includes('folio_add_recommendations')&&toolNames.includes('folio_save_application'));
     assert.equal(toolNames.some(item=>/delete/.test(item)),false,'no delete tools');
+    assert.ok(!toolNames.includes('folio_save_vault_note'));
     const callTool=async(name,args={})=>(await rpc({jsonrpc:'2.0',id:name,method:'tools/call',params:{name,arguments:args}})).data.result;
     const overview=await callTool('folio_overview');
     assert.equal(overview.isError,undefined);

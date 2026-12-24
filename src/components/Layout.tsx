@@ -19,7 +19,7 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
     { view: 'stats', icon: 'chart', label: '통계', mobile: '통계' }
   ] },
   { label: '자료', items: [
-    { view: 'vault', icon: 'archive', label: '통합 보관함' },
+    { view: 'settings', icon: 'archive', label: '설정' },
     { view: 'consultations', icon: 'message', label: '상담·Q&A' },
     { view: 'career', icon: 'user', label: '커리어' },
     { view: 'imports', icon: 'download', label: 'AI 연결' }

@@ -1,4 +1,4 @@
-import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, ConsultationRecord, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, SupportDocument, TaskItem, User, VaultNote, Workspace } from './types';
+import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, CareerStory, ConsultationRecord, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, SupportDocument, TaskItem, User, Workspace } from './types';
 
 // 새 지원에서는 기존 공고의 마감과 URL을 유지하려고 두 필드를 생략할 수 있습니다.
 type CreateApplicationPayload = Omit<ApplicationPayload, 'url' | 'deadline'> & Partial<Pick<ApplicationPayload, 'url' | 'deadline'>>;
@@ -90,9 +90,6 @@ export const api = {
   createConsultation: (payload: Omit<ConsultationRecord, 'id'>) => request<ConsultationRecord>('/consultations', json('POST', payload)),
   updateConsultation: (id: string, payload: Partial<ConsultationRecord>) => request<ConsultationRecord>(`/consultations/${id}`, json('PUT', payload)),
   deleteConsultation: (id: string) => request<void>(`/consultations/${id}`, { method: 'DELETE' }),
-  createVaultNote: (payload: Pick<VaultNote, 'title' | 'content'>) => request<VaultNote>('/vault-notes', json('POST', payload)),
-  updateVaultNote: (id: string, payload: Partial<Pick<VaultNote, 'title' | 'content'>>) => request<VaultNote>(`/vault-notes/${id}`, json('PUT', payload)),
-  deleteVaultNote: (id: string) => request<void>(`/vault-notes/${id}`, { method: 'DELETE' }),
   createJob: (payload: Omit<Job, 'id'>) => request<Job>('/jobs', json('POST', payload)),
   updateJob: (id: string, payload: Partial<Job>) => request<Job>(`/jobs/${id}`, json('PATCH', payload)),
   analyzeJob: (payload: Pick<Job, 'company' | 'role' | 'deadline' | 'url' | 'description'>) => request<{ skills: string[] }>('/ai/jobs/analyze', json('POST', payload)),
