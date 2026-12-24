@@ -41,6 +41,20 @@ const MAX_UPLOAD_BYTES = 100_000_000;
 const MAX_REQUEST_BYTES = 140_000_000;
 const types = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.md':'text/markdown; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.bmp':'image/bmp', '.ico':'image/x-icon', '.woff':'font/woff', '.woff2':'font/woff2' };
 const oauthStates = new Map();
+const allowedEmails = new Set((process.env.FOLIO_ALLOWED_EMAILS || '').split(',')
+  .map(email => email.trim().toLowerCase()).filter(Boolean));
+const demoEnabled = !IS_PROD && (DEV_AUTH_BYPASS || !GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET);
+function localDemo(req) {
+  const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress);
+  return demoEnabled && loopback && !req.headers.forwarded && !req.headers['x-forwarded-for']
+    && !req.headers['x-real-ip'] && !req.headers['x-forwarded-host']
+    && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host || '');
+}
+function allowedUser(req, user) {
+  if (!user) return false;
+  if (user.providerId === 'local-google-demo') return localDemo(req);
+  return !IS_PROD || !allowedEmails.size || allowedEmails.has(String(user.email).toLowerCase());
+}
 
 function uid() { return crypto.randomUUID(); }
 function now() { return new Date().toISOString(); }
@@ -177,7 +191,8 @@ function getUser(req) {
   if (req.folioUser) return req.folioUser;
   const session = db.sessions[cookies(req).folio_session];
   if (!session || new Date(session.expiresAt) < new Date()) return null;
-  return db.users[session.userId] || null;
+  const user = db.users[session.userId];
+  return allowedUser(req, user) ? user : null;
 }
 function requireUser(req, res) { const user=getUser(req); if(!user) fail(res,401,'로그인이 필요합니다.','UNAUTHENTICATED'); return user; }
 async function body(req) {
@@ -204,7 +219,7 @@ function createSession(userId) {
   saveDb(); return id;
 }
 function upsertUser(identity) {
-  let user = Object.values(db.users).find(u => u.providerId === identity.providerId || u.email === identity.email);
+  let user = Object.values(db.users).find(u => u.providerId === identity.providerId);
   if (!user) { user={ id:uid(), providerId:identity.providerId, name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||'', createdAt:now(), workspace:defaultWorkspace(identity.name,identity.email) }; db.users[user.id]=user; }
   else { Object.assign(user,{ name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||user.avatarUrl }); }
   saveDb(); return user;
@@ -215,16 +230,14 @@ function safeReturnTo(value, req) { try { const url=new URL(value||'/',origin(re
 
 async function googleStart(req,res,url) {
   const returnTo=safeReturnTo(url.searchParams.get('returnTo'),req);
-  if (DEV_AUTH_BYPASS) {
+  if (demoEnabled) {
+    if (!localDemo(req)) return fail(res,403,'데모는 이 PC에서만 사용할 수 있습니다.','LOCAL_ONLY');
     const user=upsertUser({providerId:'local-google-demo',name:'Folio 사용자',email:'demo@folio.local'});
     const session=createSession(user.id);
     res.writeHead(302,{Location:returnTo,'Set-Cookie':sessionCookie(session)}); return res.end();
   }
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
-    if (IS_PROD) return fail(res,503,'Google OAuth 환경 변수가 설정되지 않았습니다.','GOOGLE_AUTH_NOT_CONFIGURED');
-    const user=upsertUser({providerId:'local-google-demo',name:'Folio 사용자',email:'demo@folio.local'});
-    const session=createSession(user.id);
-    res.writeHead(302,{Location:returnTo,'Set-Cookie':sessionCookie(session)}); return res.end();
+    return fail(res,503,'Google OAuth 환경 변수가 설정되지 않았습니다.','GOOGLE_AUTH_NOT_CONFIGURED');
   }
   const state=crypto.randomBytes(24).toString('base64url');
   const verifier=crypto.randomBytes(48).toString('base64url');
@@ -267,6 +280,9 @@ async function googleCallback(req,res,url) {
   const infoRes=await fetch('https://openidconnect.googleapis.com/v1/userinfo',{headers:{Authorization:`Bearer ${tokens.access_token}`}});
   if(!infoRes.ok) return fail(res,502,'Google 사용자 정보를 가져오지 못했습니다.','GOOGLE_PROFILE_FAILED');
   const info=await infoRes.json();
+  if (!info.sub || !info.email || info.email_verified !== true || !allowedUser(req,{providerId: info.sub,email: info.email})) {
+    return fail(res,403,'허용된 Google 계정으로 로그인하세요.','ACCOUNT_NOT_ALLOWED');
+  }
   const user=upsertUser({providerId:info.sub,name:info.name||info.email,email:info.email,avatarUrl:info.picture});
   const session=createSession(user.id);
   res.writeHead(302,{Location:pending.returnTo,'Set-Cookie':sessionCookie(session)}); res.end();
@@ -424,7 +440,7 @@ function aiKeyAuth(req) {
   const hash=value&&tokenHash(value);
   for(const user of Object.values(db.users)){
     const key=hash&&(user.aiKeys||[]).find(item=>item.hash===hash);
-    if(!key)continue;
+    if(!key || !allowedUser(req,user))continue;
     const current=Date.now(),hits=(aiKeyHits.get(key.id)||[]).filter(time=>current-time<AI_KEY_LIMIT.windowMs);
     if(hits.length>=AI_KEY_LIMIT.max)return {error:[429,'요청이 너무 많습니다. 1분 뒤에 다시 시도해 주세요.','RATE_LIMITED']};
     hits.push(current);aiKeyHits.set(key.id,hits);
@@ -492,7 +508,7 @@ async function api(req,res,url) {
     req.folioUser=auth.user;req.viaKey=true;
   }
   if(req.viaKey&&keyBlocked(route))return fail(res,403,'AI 연결 키로는 할 수 없는 작업입니다. Folio 화면에서 직접 해 주세요.','KEY_NOT_ALLOWED');
-  if(method==='GET'&&route==='/api/v1/health') return ok(res,{status:'ok',release:RELEASE,googleConfigured:Boolean(GOOGLE_CLIENT_ID&&GOOGLE_CLIENT_SECRET),aiProvider:AI_PROVIDER,aiConfigured:AI_PROVIDER==='gemini'?Boolean(GEMINI_API_KEY):Boolean(OPENAI_API_KEY)});
+  if(method==='GET'&&route==='/api/v1/health') return ok(res,{status:'ok',release:RELEASE,demo:localDemo(req),googleConfigured:Boolean(GOOGLE_CLIENT_ID&&GOOGLE_CLIENT_SECRET),aiProvider:AI_PROVIDER,aiConfigured:AI_PROVIDER==='gemini'?Boolean(GEMINI_API_KEY):Boolean(OPENAI_API_KEY)});
   if(method==='GET'&&route==='/api/v1/auth/google') return googleStart(req,res,url);
   if(method==='GET'&&route==='/api/v1/auth/google/callback') return googleCallback(req,res,url);
   if(method==='GET'&&route==='/api/v1/auth/session'){const user=requireUser(req,res);if(user)return ok(res,publicUser(user));return;}
@@ -746,7 +762,8 @@ const server=http.createServer(async(req,res)=>{
 });
 pruneExpiredSessions();
 const sessionCleanup=setInterval(pruneExpiredSessions,60*60_000);sessionCleanup.unref();
-server.listen(PORT,()=>{
+server.listen(PORT,IS_PROD && process.env.FOLIO_TEST !== '1' ? undefined : '127.0.0.1',()=>{
+  if(IS_PROD && !allowedEmails.size) console.warn('FOLIO_ALLOWED_EMAILS is unset. All verified Google accounts can sign in.');
   console.log(`Folio is running at http://localhost:${PORT}`);
   if(IS_PROD&&!APP_ORIGIN)console.warn('APP_ORIGIN is recommended in production.');
   if(IS_PROD&&(!GOOGLE_CLIENT_ID||!GOOGLE_CLIENT_SECRET))console.warn('Google OAuth is not configured.');

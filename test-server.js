@@ -5,10 +5,10 @@ const os = require('os');
 const path = require('path');
 
 const port = 4187;
-const base = `http://localhost:${port}`;
+const base = `http://127.0.0.1:${port}`;
 const testDataDir = fs.mkdtempSync(path.join(os.tmpdir(),'folio-test-'));
 const testRelease = '0123456789abcdef0123456789abcdef01234567';
-const server = spawn(process.execPath, ['server.js'], { cwd:__dirname, env:{...process.env,PORT:String(port),NODE_ENV:'development',FOLIO_DATA_DIR:testDataDir,FOLIO_RELEASE:testRelease,GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:'',AI_PROVIDER:'openai',GEMINI_API_KEY:'',OPENAI_API_KEY:''}, stdio:['ignore','pipe','pipe'] });
+const server = spawn(process.execPath, ['server.js'], { cwd:__dirname, env:{...process.env,FOLIO_TEST:'1',APP_ORIGIN:base,PORT:String(port),NODE_ENV:'development',FOLIO_DATA_DIR:testDataDir,FOLIO_RELEASE:testRelease,GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:'',AI_PROVIDER:'openai',GEMINI_API_KEY:'',OPENAI_API_KEY:''}, stdio:['ignore','pipe','pipe'] });
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function stopServer(){

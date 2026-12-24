@@ -50,3 +50,18 @@ for (const source of ['{', '{}', '{"users":[],"sessions":{}}']) {
     assert.equal(fs.readFileSync(file,'utf8'),source);
   });
 }
+
+test('운영 허용 목록은 기존 세션과 MCP에도 적용', async t => {
+  assert.ok((await fixture(t,database(),{FOLIO_ALLOWED_EMAILS:'other@example.org'})).ready);
+  assert.equal((await request('bootstrap')).status,401);
+  assert.ok([401,403].includes((await request('mcp',bearer,'POST')).status));
+});
+test('운영 데모 세션과 데모 키는 차단', async t => {
+  assert.ok((await fixture(t,database('local-google-demo'))).ready);
+  assert.equal((await request('bootstrap')).status,401);
+  assert.ok([401,403].includes((await request('mcp',bearer,'POST')).status));
+});
+test('프록시 뒤의 개발 데모 로그인 차단', async t => {
+  assert.ok((await fixture(t,database(),{NODE_ENV:'development'})).ready);
+  assert.equal((await request('auth/google',{'X-Forwarded-For':'192.0.2.1'})).status,403);
+});
