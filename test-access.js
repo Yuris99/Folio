@@ -146,3 +146,27 @@ for(const [label,patch,identity,allowed] of [
   assert.ok((await res.json()).message);
   assert.deepEqual(saved,db);
 });
+
+async function jsonRequest(route,data,method='PATCH') {
+  return fetch('http://127.0.0.1:48193/api/v1/'+route,{
+    method,headers:{...cookie,'Content-Type':'application/json'},body:JSON.stringify(data)
+  });
+}
+
+test('이전 공고 메모를 포함한 저장은 요청 전체를 거절', async t=>{
+  const db=JSON.parse(database());
+  delete db.users.u.workspace.careerVaultVersion;
+  const source=JSON.stringify(db);
+  const {file}=await fixture(t,source);
+  for(const field of ['pageContent','pageHtml','pages']) {
+    for(const method of ['PATCH','POST']) {
+      const response=await jsonRequest(method==='POST'?'jobs':'jobs/one',{[field]:null,role:'변경'},method);
+      assert.equal(response.status,409);
+      assert.match((await response.json()).message,/새로고침/);
+      assert.equal(fs.readFileSync(file,'utf8'),source);
+    }
+  }
+  const result=await jsonRequest('jobs/one',{location:'수도권'});
+  assert.equal(result.status,200);
+  assert.deepEqual((await result.json()).data.pages,[{id:'one'}]);
+});

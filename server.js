@@ -523,6 +523,12 @@ async function api(req,res,url) {
   if(method==='GET'&&route==='/api/v1/auth/session'){const user=requireUser(req,res);if(user)return ok(res,publicUser(user));return;}
   if(method==='POST'&&route==='/api/v1/auth/logout'){const id=cookies(req).folio_session;if(id)delete db.sessions[id];saveDb();res.writeHead(204,{'Set-Cookie':sessionCookie('',0)});return res.end();}
   const user=requireUser(req,res); if(!user)return; const w=user.workspace;
+  const jobWrite = (method === 'POST' && route === '/api/v1/jobs') ||
+    (method === 'PATCH' && /^\/api\/v1\/jobs\/[^/]+$/.test(route));
+  const jobPayload = jobWrite ? await body(req) : undefined;
+  if (jobWrite && ['pageContent','pageHtml','pages'].some(key => Object.hasOwn(jobPayload,key))) {
+    return fail(res,409,'공고 메모 편집이 종료되었습니다. 입력 내용을 따로 복사한 뒤 새로고침해 주세요.','LEGACY_JOB_NOTES');
+  }
   w.archivedApplications=Array.isArray(w.archivedApplications)?w.archivedApplications:[];
   w.vaultNotes=Array.isArray(w.vaultNotes)?w.vaultNotes:[];
   if(!Array.isArray(w.consultations))w.consultations=[];
@@ -549,7 +555,7 @@ async function api(req,res,url) {
     const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);if(!fs.existsSync(filePath))return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');
     res.writeHead(200,{'Content-Type':item.type||'application/octet-stream','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(item.name)}`,'Content-Length':fs.statSync(filePath).size});return fs.createReadStream(filePath).pipe(res);
   }
-  const payload=await body(req);
+  const payload=jobPayload ?? await body(req);
   if(method==='POST'&&route==='/api/v1/ai-keys'){
     if(req.headers.origin&&req.headers.origin!==origin(req))return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
     user.aiKeys=Array.isArray(user.aiKeys)?user.aiKeys:[];
