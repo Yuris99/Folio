@@ -135,9 +135,10 @@ assert(archivedSchedule.interviews.length === 1, "archiving rejection does not r
 const { readFileSync } = await import("node:fs");
 const { runInNewContext } = await import("node:vm");
 const serverSource = readFileSync(new URL("./server.js", import.meta.url), "utf8");
-const calendarCode = serverSource.slice(serverSource.indexOf("function calendarTime("), serverSource.indexOf("function extractResponseText("));
+const calendarCode = serverSource.slice(serverSource.indexOf("function completePastProcessSteps("), serverSource.indexOf("function assertDataDirectoryWritable(")) +
+  serverSource.slice(serverSource.indexOf("function calendarTime("), serverSource.indexOf("function extractResponseText("));
 const requests = [];
-const context = { calendarAccessToken:async()=>"test-token", now:()=>"2099-01-01", saveDb:()=>{}, fetch:async(url, options)=>{requests.push({url,method:options.method}); return {ok:true,status:204};} };
+const context = { structuredClone, calendarAccessToken:async()=>"test-token", now:()=>"2099-01-01", saveDb:()=>{}, fetch:async(url, options)=>{requests.push({url,method:options.method}); return {ok:true,status:204};} };
 runInNewContext(calendarCode, context);
 const built = context.folioCalendarEvents(scheduleFixture);
 assert(built.events.length === 1 && built.events[0].key === "interview:visible", "Google calendar excludes rejected deadline, process and interview");
