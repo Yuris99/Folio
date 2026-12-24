@@ -544,3 +544,16 @@ test('종료된 기록에 서류 단계를 만들지 않음', async () => {
   }
   assert.deepEqual(found, [['', []], ['', []]]);
 });
+
+test('직무선호도 해제', async () => {
+  const company = '가상선호';
+  await api('applications', { company, role: '기획', careerGrade: 'A', expectedGrade: 'B' });
+  await page.goto(origin + '/?view=applications');
+  await card(company).getByLabel('지원 수정').click();
+  await form().locator('summary').filter({hasText:'점수 평가'}).click();
+  await form().getByTitle('직무선호도 A', {exact:true}).click();
+  await save();
+  const { item } = await applicationFor(company);
+  assert.equal(item.expectedGrade, 'B');
+  assert.equal(item.careerGrade, undefined);
+});

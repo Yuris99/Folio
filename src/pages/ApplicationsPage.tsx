@@ -243,7 +243,12 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
       }
       await mutate('지원 수정', () => api.updateApplication(editing.id, {
         ...fields, ...changes,
-        ...(priorityInput !== initial.current?.priority && priorityFields)
+        ...(priorityInput !== initial.current?.priority && {
+          ...priorityFields,
+          // 빈 문자열은 명시적 해제입니다. undefined는 JSON에서 빠집니다.
+          careerGrade: priorityInput.careerGrade,
+          expectedGrade: priorityInput.expectedGrade
+        })
       }));
     } else await mutate('지원 추가', async () => {
       // 새 지원에서 비운 공고 필드는 POST에서 생략합니다. 수정 창은 지운 값을 그대로 PATCH합니다.
