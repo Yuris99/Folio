@@ -11,16 +11,15 @@ import { InterviewsPage } from './pages/InterviewsPage';
 import { JobsPage } from './pages/JobsPage';
 import { RecommendationsPage } from './pages/RecommendationsPage';
 import { ProfilePage } from './pages/ProfilePage';
-import { ConsultationsPage } from './pages/ConsultationsPage';
 import { ImportsPage } from './pages/ImportsPage';
 import { StatsPage } from './pages/StatsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { WatchPage } from './pages/WatchPage';
 import type { View } from './types';
 
-const views: View[] = ['settings', 'home', 'applications', 'documents', 'calendar', 'career', 'imports', 'consultations', 'jobs', 'recommendations', 'watch', 'interviews', 'stats'];
+const views: View[] = ['settings', 'home', 'applications', 'documents', 'calendar', 'career', 'imports', 'jobs', 'recommendations', 'watch', 'interviews', 'stats'];
 
-const legacyViews: Record<string, View> = { vault: 'settings', };
+const legacyViews: Record<string, View> = { consultations: 'settings', vault: 'settings', };
 function viewFromUrl(): View {
   const value = new URLSearchParams(window.location.search).get('view');
   if (value && Object.hasOwn(legacyViews, value)) return legacyViews[value];
@@ -68,7 +67,6 @@ export default function App() {
     documents: <DocumentsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     calendar: <CalendarPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     career: <ProfilePage workspace={folio.workspace} mutate={folio.mutate} onDeleteAccount={folio.deleteAccount} />,
-    consultations: <ConsultationsPage workspace={folio.workspace} mutate={folio.mutate} />,
     imports: <ImportsPage mutate={folio.mutate} />,
     jobs: <JobsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     recommendations: <RecommendationsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,

@@ -599,7 +599,7 @@ input:focus, textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 
   .app-company small, .app-next small, .app-date small { font-size: 12px; }
   .app-next, .app-date { font-size: 14px; }
   .status, .tag, .deadline { font-size: 12px; }
-  .career-card p, .posting-card p, .source-main p, .consultation-summary,
+  .career-card p, .posting-card p, .source-main p, 
   .fact-description, .empty-state p, .vault-empty p { font-size: 14px; }
   .job-tree-item button { font-size: 14px; }
   .markdown-toolbar button { font-size: 13px; }
@@ -737,10 +737,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .modal-close { width: 42px; height: 42px; }
 .modal-actions { margin-top: 26px; }
 
-.source-card, .canonical-item, .consultation-card, .fact-card, .application-card { border-radius: 10px; }
+.source-card, .canonical-item, .fact-card, .application-card { border-radius: 10px; }
 .source-card { padding: 18px; }
 .source-title strong, .application-card strong { font-size: 15px; }
-.source-main p, .career-card p, .posting-card p, .consultation-summary, .fact-description { font-size: 13px; }
+.source-main p, .career-card p, .posting-card p, .fact-description { font-size: 13px; }
 .source-controls button, .fact-actions button, .vault-data-management button { min-height: 38px; padding: 8px 10px; font-size: 12px; }
 .tag, .deadline, .fact-meta span, .fact-meta em, .fact-status { font-size: 11px; }
 .empty-state, .vault-empty { padding: 40px 24px; }
@@ -1224,24 +1224,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .pdf-viewer-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 18px; background: var(--scrim-strong); }
 .pdf-viewer { width: min(1100px,100%); height: min(850px,95vh); display: grid; grid-template-rows: auto 1fr; background: var(--panel); border: 1px solid var(--line); }
 .pdf-viewer header { display: flex; justify-content: space-between; padding: 12px; }.pdf-viewer header button { border: 0; background: transparent; color: var(--text); cursor: pointer; }.pdf-viewer iframe { width: 100%; height: 100%; border: 0; background: var(--inverse-bg); }
-.consultation-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
-.consultation-toolbar > input { width: min(280px,100%); margin: 0; }
-.consultation-toolbar > div { display: flex; gap: 5px; overflow-x: auto; }
-.consultation-toolbar button { flex: 0 0 auto; padding: 7px 9px; border: 1px solid var(--line); border-radius: 14px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
-.consultation-toolbar button.active { border-color: var(--accent); color: var(--text); }
-.consultation-layout { display: grid; grid-template-columns: minmax(0,1fr) 250px; gap: 18px; align-items: start; }
-.consultation-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
-.consultation-card { position: relative; min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
-.context-check { position: absolute; top: 13px; right: 13px; display: flex; gap: 5px; align-items: center; margin: 0; color: var(--faint); font-size: 12px; }
-.consultation-meta { display: flex; gap: 8px; align-items: center; padding-right: 100px; color: var(--faint); font-size: 12px; }
-.consultation-meta span { color: var(--accent); }.consultation-card h2 { margin: 9px 0 3px; font-size: 14px; }.consultation-card > p { margin: 0; color: var(--muted); font-size: 12px; }
-.consultation-summary { display: -webkit-box; min-height: 42px; margin: 12px 0; overflow: hidden; color: var(--text-2); font-size: 12px; line-height: 1.55; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.consultation-card footer { display: flex; justify-content: space-between; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12px; }
-.consultation-card footer button { border: 0; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
-.context-export { position: sticky; top: 88px; padding: 18px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel-hover); }
-.context-export > span { color: var(--accent-text); font-size: 12px; letter-spacing: 1px; }.context-export h3 { margin: 7px 0; font-size: 14px; }.context-export p { color: var(--muted); font-size: 12px; line-height: 1.6; }.context-export strong { display: block; margin: 16px 0 8px; font-size: 11px; }.context-export .button { width: 100%; }
-.consultation-qna { margin: 18px 0; padding-top: 16px; border-top: 1px solid var(--line); }.consultation-qna h3 { margin: 0; font-size: 12px; }
-.qna-editor { display: grid; grid-template-columns: 110px 1fr 1fr; gap: 7px; margin-top: 8px; }.qna-editor input,.qna-editor textarea { min-width: 0; margin: 0; }.qna-editor textarea { min-height: 72px; }
 .import-page { display: grid; gap: 20px; }
 .import-page-step { display: flex; align-items: flex-start; gap: 12px; }
 .import-page-step > span { flex: 0 0 34px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 800; }
@@ -1330,7 +1312,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .canonical-items { grid-template-columns: 1fr; }
   .career-profile-hero { grid-template-columns: 48px 1fr; gap: 13px; padding: 18px; }.career-monogram { width: 48px; height: 48px; font-size: 20px; }.career-profile-hero aside { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; padding: 10px 0 0; border-top: 1px solid var(--line-strong); border-left: 0; }.career-profile-hero aside b { font-size: 18px; }
   .resume-category-row { grid-template-columns: repeat(4,minmax(0,1fr)); }.resume-category-row button { padding: 8px 2px; }.resume-category-row span,.resume-category-row b { font-size: 12px; }
-  .consultation-toolbar { align-items: stretch; flex-direction: column; }.consultation-toolbar > input { width: 100%; }.consultation-layout { grid-template-columns: 1fr; }.consultation-list { grid-template-columns: 1fr; }.context-export { position: static; }.qna-editor { grid-template-columns: 1fr; }
   .import-big-grid { grid-template-columns: 1fr; }.import-page-columns { grid-template-columns: 1fr; }.import-large-card { padding: 16px; }.import-large-card pre,.import-large-card > textarea { height: 260px; }.import-submit-row { flex-direction: column; }.import-submit-row .button,.import-submit-row label { width: 100%; }
   .analysis-grid { grid-template-columns: 1fr; }
 }
@@ -1355,18 +1336,18 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 /* Keep accessibility sizing authoritative over page-specific compact styles. */
 .source-main p, .source-controls button, .fact-actions button, .vault-data-management button,
 .vault-panel-head p, .vault-empty p, .identity-card p, .canonical-resume-head p,
-.career-profile-hero p, .consultation-card > p, .consultation-summary, .context-export p,
+.career-profile-hero p,   
 .import-page-step p, .import-big-grid small, .analysis-overview p, .analysis-grid ul,
 .fact-content p, .fact-description, .fact-achievement, .guide-flow small, .guide-example p,
 .guide-privacy p, .form-help { font-size: 12px; }
 .source-title strong, .canonical-item strong, .review-drawer-head span b,
-.consultation-card h2, .fact-content h3 { font-size: 14px; }
+ .fact-content h3 { font-size: 14px; }
 .source-controls button, .fact-actions button, .vault-data-management button,
-.consultation-card footer button, .record-file button { min-height: 38px; padding: 8px 10px; font-size: 12px; }
+ .record-file button { min-height: 38px; padding: 8px 10px; font-size: 12px; }
 .vault-overview button, .resume-category-row button, .import-big-grid button,
-.canonical-item, .consultation-card, .fact-card { min-height: 44px; }
-.consultation-toolbar button, .format-choice button { min-height: 38px; font-size: 12px; }
-.context-check, .consultation-meta, .fact-meta span, .fact-meta em, .fact-status,
+.canonical-item, .fact-card { min-height: 44px; }
+ .format-choice button { min-height: 38px; font-size: 12px; }
+  .fact-meta span, .fact-meta em, .fact-status,
 .analysis-overview b, .analysis-sources a, .export-summary span, .export-summary small,
 .preview-head small, .vault-data-management { font-size: 11px; }
 .application-row, .interview-row { min-height: 72px; }
@@ -1528,7 +1509,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .application-summary span, .app-company small, .app-next small, .app-date small,
   .status, .tag, .deadline { font-size: 12px; }
   .app-company strong { font-size: 15px; }
-  .career-card p, .posting-card p, .source-main p, .consultation-summary,
+  .career-card p, .posting-card p, .source-main p, 
   .fact-description, .empty-state p, .vault-empty p { font-size: 14px; }
   .markdown-toolbar button { font-size: 13px; }
   .job-markdown-editor { font: 16px/1.9 ui-monospace,SFMono-Regular,Consolas,monospace; }

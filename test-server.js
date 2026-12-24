@@ -316,6 +316,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(taskUpdated.data.data.done,true);
 
     assert.equal((await json('/api/v1/vault-notes',{method:'POST',body:'{}'},cookie)).response.status,404);
+    assert.equal((await json('/api/v1/consultations',{method:'POST',body:'{}'},cookie)).response.status,404);
     const interview=await json('/api/v1/interviews',{method:'POST',body:JSON.stringify({company:'테스트 회사',role:'개발자',date:'2026-09-03',type:'기술 면접',memo:'온라인'})},cookie);
     assert.equal(interview.response.status,201);
     const interviewUpdated=await json(`/api/v1/interviews/${interview.data.data.id}`,{method:'PATCH',body:JSON.stringify({memo:'본사 방문'})},cookie);

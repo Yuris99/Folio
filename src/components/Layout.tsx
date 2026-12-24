@@ -20,7 +20,6 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
   ] },
   { label: '자료', items: [
     { view: 'settings', icon: 'archive', label: '설정' },
-    { view: 'consultations', icon: 'message', label: '상담·Q&A' },
     { view: 'career', icon: 'user', label: '커리어' },
     { view: 'imports', icon: 'download', label: 'AI 연결' }
   ] }
