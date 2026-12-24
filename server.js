@@ -60,6 +60,7 @@ function uid() { return crypto.randomUUID(); }
 function now() { return new Date().toISOString(); }
 function defaultWorkspace(name = '사용자', email = '') {
   return {
+    preferences: { scoring:'off', stages:'simple' },
     profile: {
       name,
       englishName:'',
@@ -652,6 +653,14 @@ async function api(req,res,url) {
     removeUserUploads(user.id);
     for(const [id,session] of Object.entries(db.sessions))if(session.userId===user.id)delete db.sessions[id];
     delete db.users[user.id];saveDb();res.writeHead(204,{'Set-Cookie':sessionCookie('',0)});return res.end();
+  }
+  if(method==='PUT'&&route==='/api/v1/preferences'){
+    if (!['off','junior'].includes(payload?.scoring) || !['simple','korean'].includes(payload?.stages)) {
+      return fail(res,400,'지원 양식을 확인하세요.','INVALID_PREFERENCES');
+    }
+    w.preferences={scoring:payload.scoring,stages:payload.stages};
+    saveDb();
+    return ok(res,w.preferences);
   }
   if(method==='PUT'&&route==='/api/v1/profile'){w.profile={...w.profile,...payload};saveDb();return ok(res,w.profile);}
   if(method==='POST'&&route==='/api/v1/career-stories'){const item={...payload,id:uid(),createdAt:now()};w.stories.unshift(item);saveDb();return ok(res,item,201);}

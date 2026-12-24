@@ -308,7 +308,13 @@ export interface CareerFact {
   updatedAt?: string;
 }
 
+export interface FormPreferences {
+  scoring: 'off' | 'junior';
+  stages: 'simple' | 'korean';
+}
+
 export interface Workspace {
+  preferences: FormPreferences;
   profile: Profile;
   stories: CareerStory[];
   jobs: Job[];

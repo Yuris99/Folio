@@ -42,6 +42,7 @@ async function request<T>(path: string, options: RequestInit = {}, timeoutMs = r
 const json = (method: string, payload?: unknown): RequestInit => ({ method, body: payload === undefined ? undefined : JSON.stringify(payload) });
 
 export const api = {
+  savePreferences: (value: Workspace['preferences']) => request<Workspace['preferences']>('/preferences', json('PUT', value)),
   health: () => request<{ googleConfigured: boolean; demo: boolean; aiConfigured: boolean }>('/health'),
   loginWithGoogle() {
     const returnTo = encodeURIComponent(window.location.href.split('#')[0]);

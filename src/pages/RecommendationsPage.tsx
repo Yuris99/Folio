@@ -237,7 +237,7 @@ function AddPosting({ workspace, busy, error, onClose, onSave }: { workspace: Wo
     </div>
     <label>추천 사유<textarea value={draft.reason} onChange={set('reason')} rows={3} maxLength={2000} placeholder="예: Spring API 경험과 업무가 맞고, 서울 근무라 희망 조건과 같습니다." /></label>
     <fieldset className="add-posting-levels"><legend>5단계 평가 <small>(선택 · 등록 후 지원 건을 만들면 평가가 이어집니다. 직무선호도는 예상값으로 넣고, 내 직무선호도는 지원 건에서 정합니다)</small></legend>
-      <PriorityEditor value={levels} onChange={setLevels} job={{ deadline: draft.deadline, alwaysOpen: false }} status="관심" profile={workspace.profile} description={draft.description} expectedOnly />
+      {workspace.preferences.scoring === 'junior' && <PriorityEditor value={levels} onChange={setLevels} job={{ deadline: draft.deadline, alwaysOpen: false }} status="관심" profile={workspace.profile} description={draft.description} expectedOnly />}
     </fieldset>
     <details className="add-posting-extra"><summary>회사·공고 정보 더 넣기 <small>(선택 · 상세 화면에 한 번에 보여요)</small></summary>
       <div className="add-posting-grid">

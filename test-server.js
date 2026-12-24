@@ -170,6 +170,10 @@ async function checkApplicationReads(callTool, cookie, userId) {
     const login=await fetch(`${base}/api/v1/auth/google?returnTo=${encodeURIComponent(base+'/')}`,{redirect:'manual'});
     assert.equal(login.status,302);
     const cookie=login.headers.get('set-cookie').split(';')[0];
+    assert.deepEqual((await json('/api/v1/bootstrap',{},cookie)).data.data.preferences,{scoring:'off',stages:'simple'});
+    assert.equal((await json('/api/v1/preferences',{method:'PUT',body:'{}'},cookie)).response.status,400);
+    const preferences={scoring:'junior',stages:'korean'};
+    assert.deepEqual((await json('/api/v1/preferences',{method:'PUT',body:JSON.stringify(preferences)},cookie)).data.data,preferences);
     assert.ok(cookie.startsWith('folio_session='));
 
     const session=await json('/api/v1/auth/session',{},cookie);

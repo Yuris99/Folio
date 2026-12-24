@@ -49,6 +49,10 @@ before(async () => {
     socket.close();
   });
   await page.request.get(origin + '/api/v1/auth/google', { maxRedirects: 0 });
+  // Exercise the historical full form in the original regression matrix.
+  await page.request.put(origin + '/api/v1/preferences', {
+    data: { scoring: 'junior', stages: 'korean' }, failOnStatusCode: true
+  });
 });
 
 after(async () => {

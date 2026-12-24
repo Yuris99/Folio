@@ -1,10 +1,33 @@
+import { useState } from 'react';
+import type { Mutation } from '../hooks/useFolio';
 import { api } from '../api';
 import { PageHead } from '../components/Common';
 import type { Workspace } from '../types';
 
-export function SettingsPage({ workspace }: { workspace: Workspace }) {
+export function SettingsPage({ workspace, mutate }: { workspace: Workspace; mutate: Mutation }) {
+  const [form, setForm] = useState(workspace.preferences);
+  const [busy, setBusy] = useState(false);
+  const changed = form.scoring !== workspace.preferences.scoring || form.stages !== workspace.preferences.stages;
   return <>
     <PageHead title="설정" description="저장된 자료를 확인하고 내보냅니다." />
+    <section className="card folio-settings">
+      <h2>지원 양식</h2>
+      <div className="form-grid two">
+        <label>우선순위 평가<select value={form.scoring} onChange={event => setForm({ ...form, scoring: event.target.value === 'off' ? 'off' : 'junior' })}>
+          <option value="off">평가 안 함</option><option value="junior">신입 개발자</option>
+        </select></label>
+        <label>채용 단계<select value={form.stages} onChange={event => setForm({ ...form, stages: event.target.value === 'simple' ? 'simple' : 'korean' })}>
+          <option value="simple">간단 지원</option><option value="korean">한국 공채</option>
+        </select></label>
+      </div>
+      <p>평가를 끄면 점수와 등급을 숨깁니다. 채용 양식은 추가할 단계의 선택지만 바꿉니다. 기존 기록은 유지됩니다.</p>
+      <button className="button primary" disabled={busy || !changed} onClick={async () => {
+        setBusy(true);
+        try { await mutate('지원 양식 저장', () => api.savePreferences(form)); }
+        catch { /* The layout displays the error. */ }
+        finally { setBusy(false); }
+      }}>{busy ? '저장 중' : '양식 저장'}</button>
+    </section>
     <section className="card folio-settings">
       <h2>전체 내보내기</h2>
       <p>이전 메모와 상담, 지원 문서, 할 일도 포함됩니다. 첨부는 목록만 들어갑니다.</p>

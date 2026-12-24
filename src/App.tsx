@@ -73,7 +73,7 @@ export default function App() {
   }
 
   const page = {
-    settings: <SettingsPage workspace={folio.workspace} />,
+    settings: <SettingsPage workspace={folio.workspace} mutate={folio.mutate} />,
     home: <HomePage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     applications: <ApplicationsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     calendar: <CalendarPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
