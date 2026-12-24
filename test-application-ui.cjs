@@ -517,3 +517,16 @@ test('미정 서류를 공고에 맞춰도 별도로 입력한 면접 날짜는 
   assert.equal(item.processSteps[0].dateTbd, false);
   assert.deepEqual([item.nextProcess, item.next, item.nextDate], ['면접', '면접', nextDate]);
 });
+
+test('마감 변경과 별도 면접 날짜', async () => {
+  const company = '가상조율', nextDate = '2099-06-01';
+  await api('applications', { company, role: '기획', deadline: '2099-03-01T18:00', nextProcess: '면접 (조율 중)', nextDate,
+    processSteps: [{ id: 's', name: '서류 마감', status: '예정', date: '2099-03-01T18:00' }] });
+  await page.goto(origin + '/?view=applications');
+  await card(company).getByLabel('지원 수정').click();
+  await form().getByLabel('서류 마감 일시 날짜', { exact: true }).fill('2099-03-25');
+  await save();
+  const { item } = await applicationFor(company);
+  assert.equal(item.processSteps[0].date, '2099-03-25T18:00');
+  assert.equal(item.nextDate, nextDate);
+});

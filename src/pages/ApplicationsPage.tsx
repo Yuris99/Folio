@@ -236,7 +236,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
       if (stepsEdited || noHistory) Object.assign(changes, stepFields);
       else if (editing.processSteps?.length && syncDeadline) {
         changes.processSteps = savedSteps;
-        if (nextStep === savedSteps[0] && (!aligning || documentNext)) changes.nextDate = deadline;
+        if (nextStep === savedSteps[0] && (documentNext || !(editing.nextProcess || editing.next || editing.nextDate))) changes.nextDate = deadline;
       } else if (!editing.processSteps?.length && syncDeadline && documentNext) {
         changes.nextDate = deadline;
       }
