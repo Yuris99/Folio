@@ -1,139 +1,25 @@
-# Folio 배포 가이드
+# 개인 서버에 설치하기
 
-## 배포 전 필수 조건
+[README](README.md)의 단일 Node 서버를 기준으로 합니다. JSON 저장소를 여러 인스턴스가 함께 쓰면 변경이 유실될 수 있습니다.
 
-- 외부에서 접근 가능한 HTTPS 도메인
-- Google OAuth 2.0 Web Client
-- 영구 볼륨 또는 운영용 데이터베이스
-- AI 기능을 사용할 경우 OpenAI API 키
+1. 서비스 전용 디렉터리와 별도 영구 데이터 디렉터리를 준비합니다. 외부에서는 HTTPS 프록시로만 접근시키고 내부 Node 포트는 차단합니다. 기존 데모 폴더와 운영 폴더를 분리하세요.
+2. Google OAuth 웹 클라이언트를 준비하고 실제 주소의 `/api/v1/auth/google/callback`을 리디렉션 URI로 등록합니다. Calendar를 쓸 때만 해당 API와 사용자 동의를 구성합니다.
+3. `.env.example`을 참고해 서버 프로세스 환경이나 루트 `.env`에 아래 값을 넣으세요. 프로세스 환경이 우선합니다. 앱을 열기 전에 `FOLIO_ALLOWED_EMAILS`에 본인 주소를 지정합니다. 공백과 대소문자는 무시합니다. 미설정 시 기존 설치 호환을 위해 모든 인증된 계정을 허용하고 시작 로그에 경고합니다.
+4. `npm ci`, `npm run build`, `npm run preflight:production` 후 `npm start`로 시작하세요. HTTPS 프록시에서 원래 호스트와 프로토콜을 보존하고 OAuth와 MCP 요청을 같은 사이트의 API로 전달합니다. 설정한 계정의 로그인과 다른 계정의 거절을 확인하세요. 허용 목록 변경 후 재시작하면 기존 세션과 AI 키에도 적용됩니다.
 
-현재 로컬 `.env`는 생성되어 있지만 Google Client ID·Secret과 OpenAI API 키는 비어 있다. 비밀값을 채운 뒤 다음 명령으로 상태를 확인한다.
-
-```powershell
-npm.cmd run preflight
-npm.cmd run preflight:production
-```
-
-점검기는 비밀값 자체를 출력하지 않고 설정 여부와 URL 형식만 확인한다.
-
-## Render Blueprint로 배포
-
-저장소 루트의 `render.yaml`은 다음 리소스를 선언한다.
-
-- Singapore 리전의 Docker Web Service
-- `/api/v1/health` 상태 검사
-- `/data`에 연결되는 1GB 영구 디스크
-- 단일 인스턴스와 15초 정상 종료 대기
-- 대시보드에서 입력하는 Google 및 OpenAI 비밀값
-
-진행 순서:
-
-1. Render Dashboard에서 **New → Blueprint**를 선택한다.
-2. GitHub의 `Yuris99/Folio` 저장소를 연결한다.
-3. `render.yaml`을 확인하고 Blueprint를 적용한다.
-4. 생성된 HTTPS 서비스 주소를 확인한다.
-5. Render 환경 변수에 아래 값을 입력한다.
-
-```env
-APP_ORIGIN=https://생성된-서비스-주소
-GOOGLE_REDIRECT_URI=https://생성된-서비스-주소/api/v1/auth/google/callback
-GOOGLE_CLIENT_ID=...
-GOOGLE_CLIENT_SECRET=...
-OPENAI_API_KEY=...
-```
-
-6. 동일한 `GOOGLE_REDIRECT_URI`를 Google Cloud Console의 승인된 리디렉션 URI에 등록한다.
-7. Manual Deploy를 실행한 뒤 운영 점검 항목을 수행한다.
-
-Render의 기본 파일시스템은 재배포 시 사라지므로 영구 디스크를 제거하면 안 된다. 영구 디스크가 연결된 웹 서비스는 유료 플랜과 단일 인스턴스를 사용한다.
-
-## Docker로 실행
-
-`.env.example`을 `.env`로 복사한 뒤 실제 값을 입력한다.
-
-```env
+```dotenv
 NODE_ENV=production
-APP_ORIGIN=https://folio.example.com
-GOOGLE_CLIENT_ID=...
-GOOGLE_CLIENT_SECRET=...
-GOOGLE_REDIRECT_URI=https://folio.example.com/api/v1/auth/google/callback
-OPENAI_API_KEY=...
-OPENAI_MODEL=gpt-5.4-mini
+PORT=4173
+FOLIO_DATA_DIR=/srv/folio/data
+APP_ORIGIN=https://jobs.example.org
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_REDIRECT_URI=https://jobs.example.org/api/v1/auth/google/callback
+FOLIO_ALLOWED_EMAILS=me@example.org
 ```
 
-컨테이너를 실행한다.
+앱 주소는 실제 HTTPS 주소로 바꾸고 ID와 비밀값은 인증 제공자에서 받아 채웁니다. 개발용 `FOLIO_DEV_AUTH_BYPASS`는 운영에서 무시됩니다. Google 고유 식별자로 계정을 연결하므로 OAuth 프로젝트를 바꿀 때는 기존 자료와 연결되는지 사본으로 확인하세요.
 
-```powershell
-docker compose up --build -d
-```
+서버 AI는 `AI_PROVIDER`를 `openai` 또는 `gemini`로 정하고 해당 제공자의 키만 설정합니다. 선택 모델 이름은 `.env.example`을 참조하세요. 공고 분석과 이력서 추출에 전송되는 자료는 [README](README.md)에 정리했습니다. 첨부는 PDF와 지원 이미지 형식에 한해 파일당 100,000,000바이트까지 받습니다. 프록시의 본문 제한과 디스크 여유를 확인하세요.
 
-상태 확인:
-
-```powershell
-docker compose ps
-docker compose logs -f folio
-```
-
-종료:
-
-```powershell
-docker compose down
-```
-
-`docker compose down -v`는 저장된 사용자 데이터까지 삭제하므로 사용하지 않는다.
-
-## Google Cloud 설정
-
-Google Cloud Console의 승인된 리디렉션 URI는 `.env`의 `GOOGLE_REDIRECT_URI`와 완전히 같아야 한다.
-
-```text
-https://folio.example.com/api/v1/auth/google/callback
-```
-
-승인된 JavaScript 원본에는 서비스 주소를 등록한다.
-
-```text
-https://folio.example.com
-```
-
-## 영구 데이터
-
-Docker Compose는 `folio-data` 볼륨을 컨테이너의 `/data`에 연결한다. 현재 다음 데이터가 여기에 저장된다.
-
-```text
-/data/db.json
-/data/uploads/{userId}/*
-```
-
-컨테이너를 새로 만들어도 볼륨을 유지해야 한다. 호스팅 서비스에서는 `/data`에 영구 디스크를 연결하고 `FOLIO_DATA_DIR=/data`로 설정한다.
-
-## 리버스 프록시
-
-프록시는 HTTPS를 종료한 뒤 Folio의 4173 포트로 요청을 전달한다. 다음 헤더를 유지한다.
-
-```text
-Host
-X-Forwarded-Proto: https
-```
-
-`APP_ORIGIN`을 지정하면 OAuth 리디렉션과 허용된 복귀 주소는 프록시 헤더 대신 이 고정 주소를 사용한다.
-
-## 운영 점검
-
-배포 후 아래 항목을 순서대로 확인한다.
-
-1. `GET /api/v1/health`가 200을 반환하는지 확인
-2. 실제 Google 계정으로 로그인
-3. 프로필 저장 후 새로고침
-4. 지원과 면접 일정 등록·수정·삭제
-5. PDF 업로드·열람·삭제
-6. 공고 분석과 지원서 생성
-7. 데이터 JSON 내보내기
-8. 별도 테스트 계정으로 계정 탈퇴
-9. 컨테이너 재시작 후 데이터 유지 확인
-
-## 백업
-
-JSON 저장소를 유지하는 동안에는 `/data` 전체를 함께 백업한다. `db.json`만 백업하면 PDF 파일이 빠진다. 복구 테스트 없이 백업 파일만 생성하는 방식은 피한다.
-
-사용자가 늘거나 여러 인스턴스로 확장하기 전에는 PostgreSQL과 객체 스토리지로 이전해야 한다. 현재 JSON 파일 저장 방식은 단일 인스턴스 개인용 배포를 대상으로 한다.
+기본 Compose는 현재 소스를 빌드하고 로컬 포트와 별도 볼륨을 사용합니다. `.env` 설정 후 `docker compose up -d --build`를 사용합니다. [NAS](NAS.md)와 [Vercel](VERCEL_DEPLOYMENT.md)은 선택 사항입니다. 외부 호스팅 예시 `render.yaml`은 유료 자원과 영구 디스크 설정을 검토한 후 사용하세요.
