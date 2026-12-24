@@ -32,7 +32,7 @@ npm start
 
 실제 자료를 넣기 전에 [운영 설치 안내](DEPLOYMENT.md)를 따라 HTTPS, Google 로그인, 영구 저장소와 `FOLIO_ALLOWED_EMAILS`를 설정하세요. **운영에서 허용 목록을 비우면 인증된 모든 Google 계정이 로그인할 수 있습니다.** 기존 설치 호환을 위한 동작입니다. 개발 데모는 운영에서 차단되고 Google 계정과 자료를 공유하지 않습니다.
 
-기본 설치에는 Vercel이나 NAS가 필요 없습니다. 이 저장소의 `vercel.json`과 `compose.nas.yaml`은 기존 운영 환경용입니다. 포크에서 그대로 배포하지 마세요. [NAS 예시](NAS.md)와 [Vercel 분리 방법](VERCEL_DEPLOYMENT.md)을 먼저 확인하세요.
+기본 설치에는 Vercel이나 NAS가 필요 없습니다. Vercel은 빌드 전에 본인의 API 주소를 `FOLIO_VERCEL_API_ORIGIN`으로 지정해야 합니다. `compose.nas.yaml`은 기존 운영 전용입니다. [NAS 예시](NAS.md)와 [Vercel 분리 방법](VERCEL_DEPLOYMENT.md)을 먼저 확인하세요.
 
 ## AI와 캘린더는 선택 사항입니다
 

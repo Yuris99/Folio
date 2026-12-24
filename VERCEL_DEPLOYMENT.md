@@ -1,10 +1,11 @@
-# Vercel을 선택할 때
+# Vercel에 프론트엔드 배포하기
 
-**이 저장소의 vercel.json은 기존 서비스 전용입니다.** 그대로 배포하면 세션과 개인 자료 요청이 기존 운영 서버로 전달될 수 있습니다. 기본 사용은 [단일 서버 설치](README.md)를 권합니다.
+Vercel은 선택 사항입니다. 한 PC에서만 쓰면 [기본 설치](README.md)로 충분합니다.
 
-1. 먼저 별도 영구 저장소가 있는 자신의 API 서버를 설치합니다. Vercel에는 정적 프론트만 올립니다.
-2. 포크에서 `vercel.json`의 `rewrites` 중 `/api/v1/:path*` 대상을 본인 API 서버의 HTTPS 주소와 동일한 API 경로로 변경한 후 프로젝트를 연결합니다. HTTP 헤더와 쿠키, 응답 크기 제한을 확인합니다. 파일을 자동으로 바꿔 주는 환경 변수 처리는 없습니다.
-3. 프론트의 `VITE_API_BASE_URL`은 비워 같은 사이트를 사용하세요. 백엔드의 `APP_ORIGIN`과 Google 콜백은 브라우저가 여는 프론트 도메인 기준입니다.
-4. 가짜 자료로 로그인과 내보내기, MCP 요청의 실제 목적지와 첨부 제한을 검증합니다. 문제가 있으면 이전 프론트와 백엔드를 함께 복원합니다.
+1. 영구 저장소가 있는 별도 API 서버와 HTTPS 주소를 준비합니다. 서버의 `APP_ORIGIN`과 Google 콜백은 사용자가 여는 프론트 도메인을 기준으로 설정합니다.
+2. **병합이나 첫 빌드 전에** Vercel 프로젝트의 Settings → Environment Variables에서 `FOLIO_VERCEL_API_ORIGIN`을 지정합니다. 값은 본인이 관리하는 API 서버의 HTTPS 원점입니다. 인증 정보, 경로, 쿼리, 조각을 넣지 마세요. 프론트 자신을 지정하면 요청이 순환합니다.
+3. Production과 Preview를 구분합니다. Preview에는 시험용 서버만 지정하고, 준비하지 못했다면 비워 빌드를 중단합니다. 브라우저가 같은 사이트의 API를 사용하도록 `VITE_API_BASE_URL`은 비웁니다.
+4. `vercel.mjs`가 빌드 시 값을 검사하고 `/api/v1/:path*`를 같은 경로로 전달합니다. 값이 없거나 형식이 잘못되면 설정 평가가 실패합니다. 로컬의 일반 `npm run build`에는 이 변수가 필요 없습니다.
+5. 별도 Preview에서 가짜 자료로 요청 목적지와 쿠키, 로그인, 첨부 제한, 내보내기, MCP와 내장 글꼴을 확인한 뒤 운영에 반영합니다. 문제가 있으면 이전 프론트와 서버 버전을 함께 복원합니다.
 
-기존 서비스에서 rewrite를 제거하려면 별도 프록시나 대체 배포 설정이 먼저 필요합니다. 설정 변경 전에는 기존 파일을 유지합니다.
+환경 변수 변경은 새 배포부터 적용됩니다. [Vercel 환경 변수 관리](https://vercel.com/docs/environment-variables/managing-environment-variables)와 [빌드 시 설정 및 지원 확장자](https://vercel.com/docs/project-configuration/vercel-ts)를 확인하세요.
