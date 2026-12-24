@@ -585,7 +585,7 @@ test('기존 미정 지원의 빈 단계는 메모만 고쳐도 유지', async (
 
 test('지원 양식 변경과 이전 주소 이동', async () => {
   const original = (await api('account/export')).workspace.applications;
-  for (const [from, to] of [['watch','recommendations'],['tasks','calendar'],['documents','applications'],['consultations','settings'],['vault','settings']]) {
+  for (const [from, to] of [['watch','recommendations'],['tasks','calendar'],['documents','settings'],['consultations','settings'],['vault','settings']]) {
     await page.goto(origin + '/?view=' + from);
     await page.waitForURL(url => url.searchParams.get('view') === to);
     if (from === 'watch') await page.getByRole('button',{name:'+ 관심 기업',exact:true}).waitFor();

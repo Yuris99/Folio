@@ -42,5 +42,34 @@ export function SettingsPage({ workspace, mutate }: { workspace: Workspace; muta
         <pre>{note.content}</pre>
       </details>)}
     </section>
+    {workspace.consultations.length > 0 && <section className="card folio-settings">
+      <h2>기존 상담 · {workspace.consultations.length}건</h2>
+      {workspace.consultations.map(item => <details key={item.id}>
+        <summary>{item.title || item.date || '상담 기록'}</summary>
+        <small>{['읽기 전용', item.date, item.organization, item.consultant, item.relatedCompany, item.relatedRole].filter(Boolean).join(' · ')}</small>
+        {item.summary && <pre>{item.summary}</pre>}
+        {item.qna?.map((entry, index) => <div key={index}>
+          <strong>{entry.question}</strong>
+          <pre>{entry.answer}</pre>
+        </div>)}
+        {item.insights?.length > 0 && <pre>{item.insights.join('\n')}</pre>}
+        {item.actionItems?.length > 0 && <pre>{item.actionItems.join('\n')}</pre>}
+        {item.transcript && <><strong>상담 원문</strong><pre>{item.transcript}</pre></>}
+        {workspace.attachments.filter(file => item.attachmentIds?.includes(file.id)).map(file =>
+          <p key={file.id}><a href={api.fileUrl(file.id)} target="_blank" rel="noreferrer">{file.name}</a></p>)}
+      </details>)}
+    </section>}
+    {workspace.docs.length > 0 && <section className="card folio-settings">
+      <h2>기존 지원 문서 · {workspace.docs.length}건</h2>
+      {workspace.docs.map(doc => {
+        const job = workspace.jobs.find(item => item.id === doc.jobId);
+        return <details key={doc.id}>
+          <summary>{doc.title || '지원 문서'}</summary>
+          <small>{['읽기 전용', job?.company, job?.role, doc.updatedAt || doc.createdAt].filter(Boolean).join(' · ')}</small>
+          <pre>{doc.content}</pre>
+          {doc.warnings?.map((warning, index) => <p key={index}>{warning}</p>)}
+        </details>;
+      })}
+    </section>}
   </>;
 }
