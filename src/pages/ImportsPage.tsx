@@ -17,7 +17,7 @@ export function ImportsPage({ mutate }: { mutate: Mutation }) {
   function file(event:ChangeEvent<HTMLInputElement>){const selected=event.target.files?.[0];if(!selected)return;const reader=new FileReader();reader.onload=()=>setText(String(reader.result||''));reader.readAsText(selected);}
   async function submit(){if(!validation.value)return;if(validation.value.format==='folio-career-import')await mutate('커리어 가져오기',()=>api.importCareerData(validation.value));else await mutate(`${configs[kind].label} 가져오기`,()=>api.importChatData(validation.value));setText('');setNotice(`${validation.count}개 항목을 ${configs[kind].destination}에 저장했습니다.`);}
   return <>
-    <PageHead kicker="AI" title="AI 연결" description="AI 에이전트가 Folio를 직접 쓰게 연결하거나, 기존 AI 채팅의 내용을 정리해 가져옵니다. Folio의 AI 토큰은 사용하지 않습니다." />
+    <PageHead kicker="AI" title="AI 연결" description="외부 AI에 연결하려면 아래에서 키를 만들어 등록하세요. 키 없이도 채팅 결과를 JSON으로 가져올 수 있습니다." />
     <section className="import-page">
       <AiConnectPanel />
       <h2 className="import-section-title">AI 채팅에서 가져오기</h2>

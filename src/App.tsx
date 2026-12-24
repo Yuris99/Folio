@@ -32,6 +32,7 @@ export default function App() {
     const url = new URL(window.location.href);
     if (next === 'home') url.searchParams.delete('view'); else url.searchParams.set('view', next);
     if (next !== 'applications') { url.searchParams.delete('status'); url.searchParams.delete('sort'); }
+    url.searchParams.delete('new');
     if (next !== 'jobs') url.searchParams.delete('job');
     if (next !== 'recommendations') { url.searchParams.delete('posting'); url.searchParams.delete('watch'); }
     for (const [key, value] of Object.entries(params || {})) url.searchParams.set(key, value);
@@ -57,7 +58,19 @@ export default function App() {
   }, []);
 
   if (folio.loading) return <div className="app-loading"><span className="brand-mark">F</span><p>워크스페이스를 불러오는 중...</p></div>;
-  if (!folio.user) return <div className="login-screen"><section className="login-card"><span className="brand-mark login-mark">F</span><h1>취업 준비를<br />한곳에서 관리하세요.</h1><p>지원 현황, 일정, 회사별 문서와 내 이력서를 안전하게 연결합니다.</p>{folio.error && <div className="login-error">{folio.error}</div>}<button className="google-login" onClick={api.loginWithGoogle}><span>G</span> Google로 계속하기</button><small>로그인하면 서비스 이용약관과 개인정보 처리방침에 동의하게 됩니다.</small></section></div>;
+  if (!folio.user) {
+    const demo = folio.health?.demo;
+    return <div className="login-screen"><section className="login-card">
+      <span className="brand-mark login-mark">F</span>
+      <h1>공고부터 면접까지<br />한곳에서 관리하세요.</h1>
+      <p>회사와 직무만 적으면 첫 지원을 기록할 수 있습니다.</p>
+      {folio.error && <div className="login-error">{folio.error}</div>}
+      {demo || folio.health?.googleConfigured
+        ? <button className="google-login" onClick={api.loginWithGoogle}>{demo ? '로컬 데모로 시작' : 'Google로 계속하기'}</button>
+        : <p>{folio.health ? '서버에 Google 로그인이 설정되지 않았습니다.' : '서버 연결 상태를 확인하세요.'}</p>}
+      {demo && <small>이 PC의 데모 계정에 저장됩니다. 개인 자료를 입력하지 마세요.</small>}
+    </section></div>;
+  }
 
   const page = {
     settings: <SettingsPage workspace={folio.workspace} />,

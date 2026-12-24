@@ -128,7 +128,7 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
   }
 
   return <>
-    <PageHead title="추천 공고" description="봇이나 내가 넣은 추천 공고를 보고 지원 관리에 추가하거나 거절하세요. 추가·거절 이유는 다음 추천의 기준이 됩니다." actions={<button className="button primary" onClick={() => setAdding(true)}>+ 공고 추가</button>} />
+    <PageHead title="추천 공고" description="직접 추가하거나 연결한 AI가 보낸 공고를 검토하세요. 등록하면 지원 관리와 공고보관함에 함께 저장됩니다." actions={<button className="button primary" onClick={() => setAdding(true)}>+ 공고 추가</button>} />
     <section className="watch-fold">
       <button className="button" aria-expanded={watchOpen} onClick={() => {
         const url = new URL(window.location.href);

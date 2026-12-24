@@ -6,6 +6,7 @@ import type { User, Workspace } from '../types';
 export type Mutation = <T>(label: string, action: () => Promise<T>, refresh?: boolean) => Promise<T>;
 
 export function useFolio() {
+  const [health, setHealth] = useState<Awaited<ReturnType<typeof api.health>>>();
   const [user, setUser] = useState<User | null>(null);
   const [workspace, setWorkspace] = useState<Workspace>(emptyWorkspace);
   const [loading, setLoading] = useState(true);
@@ -19,6 +20,7 @@ export function useFolio() {
 
   useEffect(() => {
     let active = true;
+    void api.health().then(value => { if (active) setHealth(value); }).catch(() => undefined);
     Promise.all([api.session(), api.bootstrap()])
       .then(([session, data]) => {
         if (!active) return;
@@ -63,5 +65,5 @@ export function useFolio() {
     setWorkspace(emptyWorkspace);
   }
 
-  return { user, workspace, setWorkspace, loading, syncState, error, setError, refresh, mutate, logout, deleteAccount };
+  return { user, health, workspace, setWorkspace, loading, syncState, error, setError, refresh, mutate, logout, deleteAccount };
 }

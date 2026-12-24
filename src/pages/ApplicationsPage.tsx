@@ -169,6 +169,14 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     setModalOpen(true);
   }
 
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('new') !== '1') return;
+    url.searchParams.delete('new');
+    window.history.replaceState(null, '', url);
+    open();
+  }, []);
+
   function addProcessStep(name = '') {
     const id = crypto.randomUUID();
     setProcessSteps((steps) => [...steps, { id, name, date: '', dateTbd: true, status: '예정' }]);
