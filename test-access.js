@@ -204,3 +204,33 @@ test('캘린더는 지난 전형을 화면처럼 제외하고 저장 원본을 �
   assert.deepEqual([data?.removed,data?.total],[1,0]);
   assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications,db.users.u.workspace.applications);
 });
+
+test('MCP 다음 전형은 화면 순서를 따르고 읽은 값을 저장해도 원래 일정이 유지됨',async t=>{
+  const db=JSON.parse(database());
+  const previous={id:'done',name:'1차 면접',date:'2020-02-10',status:'예정'};
+  const task={id:'task',name:'과제',date:'2099-05-01',status:'예정'};
+  const active={id:'active',name:'발표',date:'',dateTbd:true,status:'진행 중'};
+  const rows=[
+    ['repeat',[previous,task],'과제',task.date],
+    ['only',[previous],'1차 면접',''],
+    ['in-progress',[previous,task,active],'발표',''],
+    ['free',[],'1차 면접','']
+  ];
+  db.users.u.workspace.applications=rows.map(([id,processSteps])=>({
+    id,jobId:'one',status:'전형 진행',nextProcess:'1차 면접',next:'1차 면접',nextDate:'',processSteps
+  }));
+  const {file}=await fixture(t,JSON.stringify(db));
+  const overview=await callTool('folio_overview');
+  const list=await callTool('folio_list',{section:'applications'});
+  for(const [id,,name,date] of rows) {
+    const detail=await callTool('folio_get',{section:'applications',id});
+    for(const view of [detail,overview.activeApplications.find(a=>a.id===id),list.items.find(a=>a.id===id)])
+      assert.deepEqual([view.nextProcess,view.nextDate],[name,date]);
+    await callTool('folio_save_application',{id,nextProcess:detail.nextProcess,nextDate:detail.nextDate});
+    const stored=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications.find(a=>a.id===id);
+    assert.deepEqual([stored.nextProcess,stored.next,stored.nextDate],['1차 면접','1차 면접','']);
+  }
+  await callTool('folio_save_application',{id:'repeat',nextProcess:'직접 입력',nextDate:'2099-06-01'});
+  const stored=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications[0];
+  assert.deepEqual([stored.nextProcess,stored.nextDate],['직접 입력','2099-06-01']);
+});
