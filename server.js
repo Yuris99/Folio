@@ -33,12 +33,6 @@ const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
 const APP_ORIGIN = (process.env.APP_ORIGIN || '').replace(/\/$/,'');
 const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || '';
 const DEV_AUTH_BYPASS = !IS_PROD && process.env.FOLIO_DEV_AUTH_BYPASS === 'true';
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
-const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-5.4-mini';
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const GEMINI_DEFAULT_MODEL = process.env.GEMINI_DEFAULT_MODEL || 'gemini-2.5-flash';
-const GEMINI_EXTRACTION_MODEL = process.env.GEMINI_EXTRACTION_MODEL || GEMINI_DEFAULT_MODEL;
-const AI_PROVIDER = (process.env.AI_PROVIDER || (GEMINI_API_KEY ? 'gemini' : 'openai')).toLowerCase();
 const MAX_UPLOAD_BYTES = 100_000_000;
 const MAX_REQUEST_BYTES = 140_000_000;
 const types = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.md':'text/markdown; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.bmp':'image/bmp', '.ico':'image/x-icon', '.woff':'font/woff', '.woff2':'font/woff2' };
@@ -408,57 +402,10 @@ function calendarSyncFailure(res,user,error){
   return fail(res,status,message,error?.message||'CALENDAR_SYNC_FAILED',{connected:Boolean(user.googleCalendar?.refreshToken),reason:error?.reason||error?.message||'UNKNOWN',status:error?.status});
 }
 
-function extractResponseText(result) {
-  if (typeof result.output_text === 'string') return result.output_text;
-  return (result.output||[]).flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('');
-}
-async function openaiJson(instructions,input) {
-  if(!OPENAI_API_KEY) return null;
-  const response=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:`Bearer ${OPENAI_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({model:OPENAI_MODEL,instructions,input})});
-  if(!response.ok) throw new Error(`OPENAI_${response.status}`);
-  const text=extractResponseText(await response.json()).replace(/^```json\s*|\s*```$/g,'');
-  return JSON.parse(text);
-}
-async function geminiJson(instructions,input,model=GEMINI_DEFAULT_MODEL) {
-  if(!GEMINI_API_KEY)return null;
-  const parts=Array.isArray(input)?input:[{text:String(input)}];
-  const response=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:'POST',headers:{'x-goog-api-key':GEMINI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:instructions}]},contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json'}})});
-  if(!response.ok)throw new Error(`GEMINI_${response.status}`);
-  const result=await response.json();
-  const text=(result.candidates?.[0]?.content?.parts||[]).map(part=>part.text||'').join('').replace(/^```json\s*|\s*```$/g,'');
-  if(!text)throw new Error('GEMINI_EMPTY_RESPONSE');
-  return JSON.parse(text);
-}
-async function aiJson(instructions,input,model) {
-  return AI_PROVIDER==='gemini'?geminiJson(instructions,input,model):openaiJson(instructions,input);
-}
 const careerCategories=new Set(['profile','education','experience','project','skill','certification','language','activity','other']);
-function normalizeExtractedFact(item,sourceId) {
+function normalizeCareerFact(item,sourceId) {
   const category=careerCategories.has(item?.category)?item.category:'other';
   return {id:uid(),category,title:String(item?.title||'확인할 정보').slice(0,200),organization:String(item?.organization||'').slice(0,200),period:String(item?.period||'').slice(0,100),description:String(item?.description||'').slice(0,10000),achievements:String(item?.achievements||'').slice(0,5000),skills:(Array.isArray(item?.skills)?item.skills:[]).map(String).map(x=>x.trim()).filter(Boolean).slice(0,30),sourceIds:[sourceId],status:'review',sensitive:Boolean(item?.sensitive),createdAt:now(),updatedAt:now()};
-}
-async function extractCareerFacts(user,source) {
-  const instructions='이력서 또는 포트폴리오에서 확인 가능한 사실만 추출해 JSON만 출력하세요. 형식: {"facts":[{"category":"profile|education|experience|project|skill|certification|language|activity|other","title":"","organization":"","period":"","description":"","achievements":"","skills":[],"sensitive":false}]}. 회사, 프로젝트, 학력은 각각 한 항목으로 분리하고 날짜와 수치를 원문 그대로 보존하세요. 추측하거나 내용을 보완하지 마세요. 이메일, 전화번호, 생년월일, 주소는 sensitive=true로 표시하세요.';
-  let input='', canFallback=false, pdf=null;
-  if(source.rawText){input=source.rawText;canFallback=true;}
-  else if(source.attachmentId){
-    const file=(user.workspace.attachments||[]).find(x=>x.id===source.attachmentId);
-    if(file){const filePath=path.join(DATA_DIR,'uploads',user.id,file.storageName);if(fs.existsSync(filePath)){const data=fs.readFileSync(filePath).toString('base64');pdf={name:file.name,data};}}
-  }
-  let result=null;
-  try{
-    if(input)result=await aiJson(instructions,input,GEMINI_EXTRACTION_MODEL);
-    else if(pdf&&AI_PROVIDER==='gemini')result=await geminiJson(instructions,[{inlineData:{mimeType:'application/pdf',data:pdf.data}},{text:'이 PDF의 커리어 정보를 구조화하세요.'}],GEMINI_EXTRACTION_MODEL);
-    else if(pdf)result=await openaiJson(instructions,[{role:'user',content:[{type:'input_file',filename:pdf.name,file_data:`data:application/pdf;base64,${pdf.data}`},{type:'input_text',text:'이 PDF의 커리어 정보를 구조화하세요.'}]}]);
-  }catch(error){console.error('career extraction failed',error);}
-  let items=Array.isArray(result?.facts)?result.facts:[];
-  if(!items.length&&canFallback&&String(source.rawText).trim())items=[{category:'other',title:source.name,description:String(source.rawText).trim().slice(0,10000),skills:[],sensitive:false}];
-  return items.map(item=>normalizeExtractedFact(item,source.id));
-}
-function localAnalyze(description='') {
-  const dictionary=['React','TypeScript','JavaScript','Next.js','Vue','Java','Spring','Python','AWS','Docker','Kubernetes','SQL','WebSocket','접근성','성능 최적화','디자인 시스템','A/B 테스트','사용자 경험','협업'];
-  const skills=dictionary.filter(k=>description.toLowerCase().includes(k.toLowerCase()));
-  return {skills,responsibilities:[],requirements:skills,preferredQualifications:[],source:'local'};
 }
 // ---------- AI keys: the user's own AI agents (Folio MCP) act as the user ----------
 // Bearer credentials are checked on every MCP request.
@@ -592,7 +539,7 @@ async function api(req,res,url) {
     return fail(res,403,'AI 연결 키는 MCP 주소에서만 사용할 수 있습니다.','KEY_NOT_ALLOWED');
   }
   if(req.viaKey&&!permittedToolRoute(method,route))return fail(res,403,'AI 연결 키로는 할 수 없는 작업입니다. Folio 화면에서 직접 해 주세요.','KEY_NOT_ALLOWED');
-  if(method==='GET'&&route==='/api/v1/health') return ok(res,{status:'ok',release:RELEASE,demo:localDemo(req),googleConfigured:Boolean(GOOGLE_CLIENT_ID&&GOOGLE_CLIENT_SECRET),aiProvider:AI_PROVIDER,aiConfigured:AI_PROVIDER==='gemini'?Boolean(GEMINI_API_KEY):Boolean(OPENAI_API_KEY)});
+  if(method==='GET'&&route==='/api/v1/health') return ok(res,{status:'ok',release:RELEASE,demo:localDemo(req),googleConfigured:Boolean(GOOGLE_CLIENT_ID&&GOOGLE_CLIENT_SECRET)});
   if(method==='GET'&&route==='/api/v1/auth/google') return googleStart(req,res,url);
   if(method==='GET'&&route==='/api/v1/auth/google/callback') return googleCallback(req,res,url);
   if(method==='GET'&&route==='/api/v1/auth/session'){const user=requireUser(req,res);if(user)return ok(res,publicUser(user));return;}
@@ -747,7 +694,7 @@ async function api(req,res,url) {
     const candidates=suppliedFacts.length?suppliedFacts:derived;
     const knownFacts=new Set(w.careerFacts.filter(x=>x.status!=='excluded').map(x=>`${x.category}|${String(x.title).trim().toLowerCase()}|${String(x.organization).trim().toLowerCase()}|${String(x.period).trim().toLowerCase()}`));
     const facts=[];
-    for(const raw of candidates){const fact=normalizeExtractedFact(raw,source.id);if(!fact.title.trim())continue;const key=`${fact.category}|${fact.title.toLowerCase()}|${fact.organization.toLowerCase()}|${fact.period.toLowerCase()}`;if(knownFacts.has(key)){skippedDuplicates++;continue;}knownFacts.add(key);facts.push(fact);}
+    for(const raw of candidates){const fact=normalizeCareerFact(raw,source.id);if(!fact.title.trim())continue;const key=`${fact.category}|${fact.title.toLowerCase()}|${fact.organization.toLowerCase()}|${fact.period.toLowerCase()}`;if(knownFacts.has(key)){skippedDuplicates++;continue;}knownFacts.add(key);facts.push(fact);}
     if(facts.length){w.careerSources.unshift(source);w.careerFacts.unshift(...facts);}
     saveDb();return ok(res,{workspace:w,imported:{profileFields,profileItems,facts:facts.length,skippedDuplicates}});
   }
@@ -773,21 +720,15 @@ async function api(req,res,url) {
     const item={id:uid(),name:String(payload.name).slice(0,200),type:['resume','portfolio','career-note'].includes(payload.type)?payload.type:'resume',attachmentId:payload.attachmentId||undefined,rawText:String(payload.rawText||'').slice(0,150000)||undefined,status:'ready',createdAt:now()};
     w.careerSources.unshift(item);saveDb();return ok(res,item,201);
   }
-  let sourceMatch=route.match(/^\/api\/v1\/career-sources\/([^/]+)(?:\/(extract))?$/);
-  if(sourceMatch&&method==='POST'&&sourceMatch[2]==='extract'){
-    const source=w.careerSources.find(x=>x.id===sourceMatch[1]);if(!source)return fail(res,404,'원본을 찾을 수 없습니다.','NOT_FOUND');
-    const facts=await extractCareerFacts(user,source);
-    w.careerFacts=w.careerFacts.filter(f=>f.status==='verified'||!f.sourceIds.includes(source.id));
-    w.careerFacts.unshift(...facts);source.status=facts.length?'review':'needs-text';source.extractedAt=now();saveDb();return ok(res,{source,facts});
-  }
-  if(sourceMatch&&method==='DELETE'&&!sourceMatch[2]){
+  const sourceMatch=route.match(/^\/api\/v1\/career-sources\/([^/]+)$/);
+  if(sourceMatch&&method==='DELETE'){
     const index=w.careerSources.findIndex(x=>x.id===sourceMatch[1]);if(index<0)return fail(res,404,'원본을 찾을 수 없습니다.','NOT_FOUND');
     const [source]=w.careerSources.splice(index,1);w.careerFacts=w.careerFacts.filter(f=>!f.sourceIds.includes(source.id));
     if(source.attachmentId){const fileIndex=(w.attachments||[]).findIndex(x=>x.id===source.attachmentId);if(fileIndex>=0){const [file]=w.attachments.splice(fileIndex,1);const filePath=path.join(DATA_DIR,'uploads',user.id,file.storageName);if(fs.existsSync(filePath))fs.unlinkSync(filePath);}}
     saveDb();res.writeHead(204);return res.end();
   }
   if(method==='POST'&&route==='/api/v1/career-facts'){
-    const item=normalizeExtractedFact(payload,'');item.sourceIds=Array.isArray(payload.sourceIds)?payload.sourceIds.filter(id=>w.careerSources.some(source=>source.id===id)):[];item.status=['review','verified','excluded'].includes(payload.status)?payload.status:'review';item.sensitive=Boolean(payload.sensitive);w.careerFacts.unshift(item);saveDb();return ok(res,item,201);
+    const item=normalizeCareerFact(payload,'');item.sourceIds=Array.isArray(payload.sourceIds)?payload.sourceIds.filter(id=>w.careerSources.some(source=>source.id===id)):[];item.status=['review','verified','excluded'].includes(payload.status)?payload.status:'review';item.sensitive=Boolean(payload.sensitive);w.careerFacts.unshift(item);saveDb();return ok(res,item,201);
   }
   let factMatch=route.match(/^\/api\/v1\/career-facts\/([^/]+)$/);
   if(factMatch&&method==='PATCH'){
@@ -904,7 +845,6 @@ async function api(req,res,url) {
     }
     for(const key of ['careerLevel','compensationLevel','passLevel','workLevel'])if(payload[key]!==undefined)payload[key]=Math.min(5,Math.max(0,Math.round(Number(payload[key])||0)));for(const [key,min,max] of [['applicationFitScore',0,25],['compensationScore',0,15],['companyScore',0,5],['locationScore',0,10],['processScore',0,10],['priorityAdjustment',-10,10]])if(payload[key]!==undefined)payload[key]=Math.min(max,Math.max(min,Number(payload[key])||0));for(const key of ['careerGrade','expectedGrade'])if(payload[key]!==undefined&&!['S','A','B','C','D'].includes(payload[key]))payload[key]=undefined;if(payload.documentResult!==undefined&&!['합격','불합격'].includes(payload.documentResult))payload.documentResult='';Object.assign(item,payload,{updatedAt:now()});const job=w.jobs.find(j=>j.id===item.jobId);if(job){for(const key of ['company','role','location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';}saveDb();return ok(res,item);}
   if(match&&method==='DELETE'){const index=w.applications.findIndex(x=>x.id===match[1]);if(index<0)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.applications.splice(index,1);w.archivedApplications.unshift({...item,archivedAt:now()});saveDb();res.writeHead(204);return res.end();}
-  if(method==='POST'&&route==='/api/v1/ai/jobs/analyze'){let result;try{result=await aiJson('채용 공고를 분석해 JSON만 출력하세요. 키: skills, responsibilities, requirements, preferredQualifications. 모든 값은 문자열 배열이며 원문에 없는 사실을 만들지 마세요.',payload.description||'')}catch(e){console.error(e);result=null}return ok(res,result||localAnalyze(payload.description));}
   return fail(res,404,'API 경로를 찾을 수 없습니다.','NOT_FOUND');
 }
 

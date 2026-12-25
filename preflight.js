@@ -38,12 +38,6 @@ for(const name of ['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REDIRECT_UR
   else if(!production&&!has(name))warnings.push(`${name} 미설정: 개발용 로그인으로 동작합니다.`);
 }
 
-const aiProvider=(env.AI_PROVIDER||(env.GEMINI_API_KEY?'gemini':'openai')).toLowerCase();
-const aiKey=aiProvider==='gemini'?'GEMINI_API_KEY':'OPENAI_API_KEY';
-mark('AI 공급자',true,aiProvider);
-mark(aiKey,has(aiKey),has(aiKey)?'설정됨':'미설정');
-if(!has(aiKey))warnings.push(`${aiKey} 미설정: 텍스트 보존 대체 경로로 동작합니다.`);
-
 if(production){
   if(!has('FOLIO_ALLOWED_EMAILS'))warnings.push('허용 계정 목록이 없어 인증된 모든 Google 계정이 로그인할 수 있습니다.');
   if(env.NODE_ENV!=='production')errors.push('NODE_ENV를 production으로 설정하세요.');

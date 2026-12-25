@@ -288,7 +288,6 @@ export interface CareerSource {
   attachmentId?: string;
   rawText?: string;
   status: CareerSourceStatus;
-  extractedAt?: string;
   createdAt?: string;
 }
 

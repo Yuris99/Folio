@@ -43,7 +43,7 @@ const json = (method: string, payload?: unknown): RequestInit => ({ method, body
 
 export const api = {
   savePreferences: (value: Workspace['preferences']) => request<Workspace['preferences']>('/preferences', json('PUT', value)),
-  health: () => request<{ googleConfigured: boolean; demo: boolean; aiConfigured: boolean }>('/health'),
+  health: () => request<{ googleConfigured: boolean; demo: boolean }>('/health'),
   loginWithGoogle() {
     const returnTo = encodeURIComponent(window.location.href.split('#')[0]);
     window.location.assign(`${apiBaseUrl}/auth/google?returnTo=${returnTo}`);
@@ -80,15 +80,13 @@ export const api = {
   importChatData: (payload: unknown) => request<{ workspace: Workspace; imported: { total: number; skippedDuplicates: number } }>('/chat-import', json('POST', payload)),
   deleteAccount: () => request<void>('/account', { method: 'DELETE' }),
   updateProfile: (payload: Profile) => request<Profile>('/profile', json('PUT', payload)),
-  createCareerSource: (payload: Omit<CareerSource, 'id' | 'status' | 'createdAt' | 'extractedAt'>) => request<CareerSource>('/career-sources', json('POST', payload)),
-  extractCareerSource: (id: string) => request<{ source: CareerSource; facts: CareerFact[] }>(`/career-sources/${id}/extract`, json('POST')),
+  createCareerSource: (payload: Pick<CareerSource, 'name' | 'type' | 'attachmentId' | 'rawText'>) => request<CareerSource>('/career-sources', json('POST', payload)),
   deleteCareerSource: (id: string) => request<void>(`/career-sources/${id}`, { method: 'DELETE' }),
   createCareerFact: (payload: Omit<CareerFact, 'id' | 'createdAt' | 'updatedAt'>) => request<CareerFact>('/career-facts', json('POST', payload)),
   updateCareerFact: (id: string, payload: Partial<CareerFact>) => request<CareerFact>(`/career-facts/${id}`, json('PATCH', payload)),
   deleteCareerFact: (id: string) => request<void>(`/career-facts/${id}`, { method: 'DELETE' }),
   createJob: (payload: Omit<Job, 'id'>) => request<Job>('/jobs', json('POST', payload)),
   updateJob: (id: string, payload: Partial<Job>) => request<Job>(`/jobs/${id}`, json('PATCH', payload)),
-  analyzeJob: (payload: Pick<Job, 'company' | 'role' | 'deadline' | 'url' | 'description'>) => request<{ skills: string[] }>('/ai/jobs/analyze', json('POST', payload)),
   createApplication: (payload: CreateApplicationPayload) => request<Application>('/applications', json('POST', payload)),
   updateApplication: (id: string, payload: Partial<ApplicationPayload>) => request<Application>(`/applications/${id}`, json('PATCH', payload)),
   advanceApplication: (id: string, payload: { result?: '합격' | '불합격'; reason?: string } = {}) => request<{ application: Application; completed: { name: string; result: string }; next: { name: string; date: string } | null }>(`/applications/${id}/advance`, json('POST', payload)),

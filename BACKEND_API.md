@@ -10,9 +10,9 @@
 | 관심 기업 | POST watch-companies, watch-companies/seen, watch-companies/:id/checked · PATCH/DELETE watch-companies/:id |
 | 지원 | POST jobs, applications, applications/:id/advance, applications/:id/restore · PATCH jobs/:id, applications/:id · DELETE applications/:id (보관) |
 | 면접과 일정 | POST interviews, calendar/sync, calendar/disconnect · PATCH/DELETE interviews/:id · GET calendar/status, calendar/connect |
-| 경력 | POST career-stories, career-sources, career-sources/:id/extract, career-facts · DELETE career-sources/:id · PATCH/DELETE career-facts/:id |
+| 경력 | POST career-stories, career-sources, career-facts · DELETE career-sources/:id · PATCH/DELETE career-facts/:id |
 | 첨부 | POST files · GET/PATCH/DELETE files/:id |
-| 가져오기와 분석 | POST chat-import, career-import, ai/jobs/analyze |
+| 가져오기 | POST chat-import, career-import |
 | AI 연결 | GET/POST ai-keys · DELETE ai-keys/:id · POST mcp |
 
 지원 양식은 `PUT preferences`에 `{"scoring":"off","stages":"simple"}` 형태로 보냅니다. 각각 `junior`와 `korean`을 선택할 수 있습니다. 지원 수정은 바뀐 값만 PATCH합니다. 직무선호도와 예상 등급은 빈 문자열로 해제합니다.

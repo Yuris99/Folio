@@ -14,7 +14,7 @@ async function fixture(t, source, env = {}, temporary = false) {
   const child = spawn(process.execPath, ['--require', './test-google-stub.cjs', 'server.js'], {
     cwd: __dirname, env: { ...process.env, PORT: '48193', FOLIO_DATA_DIR: dir, FOLIO_TEST: '1',
       NODE_ENV: 'production', APP_ORIGIN: 'http://127.0.0.1:48193', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '',
-      FOLIO_ALLOWED_EMAILS: '', FOLIO_DEV_AUTH_BYPASS: '', OPENAI_API_KEY: '', GEMINI_API_KEY: '', ...env }
+      FOLIO_ALLOWED_EMAILS: '', FOLIO_DEV_AUTH_BYPASS: '', ...env }
   });
   let errors='';
   child.stderr.on('data',chunk=>{errors+=chunk;});
@@ -174,9 +174,9 @@ for(const [label,patch,identity,allowed] of [
   assert.deepEqual(saved,db);
 });
 
-async function jsonRequest(route,data,method='PATCH') {
+async function jsonRequest(route,data,method='PATCH',session=cookie) {
   return fetch('http://127.0.0.1:48193/api/v1/'+route,{
-    method,headers:{...cookie,'Content-Type':'application/json'},body:JSON.stringify(data)
+    method,headers:{...session,'Content-Type':'application/json'},body:JSON.stringify(data)
   });
 }
 
@@ -445,4 +445,47 @@ test('임시 DB만 있으면 원본 그대로 복구 안내',async t=>{
   assert.match(errors,/db\.json\.tmp.*복구/);
   assert.equal(fs.existsSync(file),false);
   assert.equal(fs.readFileSync(file+'.tmp','utf8'),'{}');
+});
+
+function twoAccounts() {
+  const db=JSON.parse(database());
+  db.users.v={id:'v',providerId:'other-id',email:'other@example.org',workspace:{...workspace,profile:{name:'다른 계정'}}};
+  db.sessions.second={userId:'v',expiresAt:'2099-01-01'};
+  return db;
+}
+const otherSession={Cookie:'folio_session=second'};
+
+test('이전 커리어 원본과 검토 기록을 보존하고 첨부와 제안을 계정별로 구분',async t=>{
+  const db=twoAccounts();
+  const oldSource={id:'old',type:'resume',name:'이전 이력서',rawText:'보관할 원문',status:'review',extractedAt:'2025-04-02'};
+  const oldFacts=['review','verified','excluded'].map(status=>({
+    id:status,category:'project',title:'예전 프로젝트 '+status,sourceIds:['old'],status,skills:['SQL'],description:'기록 유지'
+  }));
+  const w=db.users.u.workspace;
+  w.profile={name:'모의 사용자'};
+  w.careerSources=[oldSource];
+  w.careerFacts=oldFacts;
+  const {file}=await fixture(t,JSON.stringify(db));
+  const read=async session=>(await (await request('bootstrap',session)).json()).data;
+  assert.deepEqual((await read(cookie)).careerFacts,oldFacts);
+  const pdf=Buffer.from('%PDF-1.4\nMock resume\n%%EOF');
+  const upload=await jsonRequest('files',{name:'이력서.pdf',type:'application/pdf',data:pdf.toString('base64')},'POST');
+  const {id}=(await upload.json()).data;
+  const source={type:'resume',name:'이력서.pdf',attachmentId:id};
+  assert.equal((await jsonRequest('career-sources',source,'POST')).status,201);
+  assert.deepEqual(Buffer.from(await (await request('files/'+id)).arrayBuffer()),pdf);
+  assert.deepEqual((await read(cookie)).careerFacts,oldFacts);
+  assert.equal((await request('files/'+id,otherSession)).status,404);
+  assert.equal((await jsonRequest('career-sources',source,'POST',otherSession)).status,404);
+  assert.equal((await jsonRequest('career-facts/review',{title:'수정'},'PATCH',otherSession)).status,404);
+  assert.equal((await jsonRequest('career-facts',{title:'두 번째 사용자'},'POST',otherSession)).status,201);
+  const result=await jsonRequestForTool('folio_add_career_fact',{title:'새 제안',category:'experience'});
+  assert.equal(result.structuredContent.status,'review');
+  const other=await read(otherSession);
+  assert.deepEqual(other.careerSources,[]);
+  assert.deepEqual(other.careerFacts.map(f=>f.title),['두 번째 사용자']);
+  assert.deepEqual((await read(cookie)).careerFacts.map(f=>f.title),['새 제안',...oldFacts.map(f=>f.title)]);
+  const saved=JSON.parse(fs.readFileSync(file)).users.u.workspace;
+  assert.deepEqual(saved.careerFacts.slice(1),oldFacts);
+  assert.deepEqual(saved.careerSources.slice(1),[oldSource]);
 });

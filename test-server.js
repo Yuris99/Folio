@@ -8,7 +8,7 @@ const port = 4187;
 const base = `http://127.0.0.1:${port}`;
 const testDataDir = fs.mkdtempSync(path.join(os.tmpdir(),'folio-test-'));
 const testRelease = '0123456789abcdef0123456789abcdef01234567';
-const server = spawn(process.execPath, ['server.js'], { cwd:__dirname, env:{...process.env,FOLIO_TEST:'1',APP_ORIGIN:base,PORT:String(port),NODE_ENV:'development',FOLIO_DATA_DIR:testDataDir,FOLIO_RELEASE:testRelease,GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:'',AI_PROVIDER:'openai',GEMINI_API_KEY:'',OPENAI_API_KEY:''}, stdio:['ignore','pipe','pipe'] });
+const server = spawn(process.execPath, ['server.js'], { cwd:__dirname, env:{...process.env,FOLIO_TEST:'1',APP_ORIGIN:base,PORT:String(port),NODE_ENV:'development',FOLIO_DATA_DIR:testDataDir,FOLIO_RELEASE:testRelease,GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:''}, stdio:['ignore','pipe','pipe'] });
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function stopServer(){
@@ -157,6 +157,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     await ready();
     const health=await json('/api/v1/health');
     assert.equal(health.response.status,200);
+    assert.deepEqual(Object.keys(health.data.data).sort(),['demo','googleConfigured','release','status']);
     assert.equal(health.data.data.status,'ok');
     assert.equal(health.data.data.release,testRelease);
     assert.equal(health.response.headers.get('x-content-type-options'),'nosniff');
@@ -270,13 +271,18 @@ async function checkApplicationReads(callTool, cookie, userId) {
 
     const careerSource=await json('/api/v1/career-sources',{method:'POST',body:JSON.stringify({name:'텍스트 이력서',type:'resume',rawText:'테스트 회사에서 React 제품 개발과 성능 개선을 담당했습니다.'})},cookie);
     assert.equal(careerSource.response.status,201);
-    const extracted=await json(`/api/v1/career-sources/${careerSource.data.data.id}/extract`,{method:'POST'},cookie);
-    assert.equal(extracted.response.status,200);
-    assert.equal(extracted.data.data.facts.length,1);
-    assert.equal(extracted.data.data.facts[0].status,'review');
-    const careerFactId=extracted.data.data.facts[0].id;
+    const sourceId=careerSource.data.data.id;
+    const stored=(await json('/api/v1/bootstrap',{},cookie)).data.data;
+    assert.deepEqual(stored.careerFacts,[]);
+    assert.equal(stored.careerSources[0].rawText,'테스트 회사에서 React 제품 개발과 성능 개선을 담당했습니다.');
+    assert.equal((await json(`/api/v1/career-sources/${sourceId}/extract`,{method:'POST'},cookie)).response.status,404);
+    const draft=await json('/api/v1/career-facts',{method:'POST',body:JSON.stringify({title:'제품 개발',sourceIds:[sourceId]})},cookie);
+    assert.equal(draft.data.data.status,'review');
+    const careerFactId=draft.data.data.id;
     const verifiedFact=await json(`/api/v1/career-facts/${careerFactId}`,{method:'PATCH',body:JSON.stringify({status:'verified',title:'React 제품 개발'})},cookie);
     assert.equal(verifiedFact.data.data.status,'verified');
+    assert.equal(verifiedFact.data.data.title,'React 제품 개발');
+    assert.deepEqual(verifiedFact.data.data.sourceIds,[sourceId]);
     const manualFact=await json('/api/v1/career-facts',{method:'POST',body:JSON.stringify({category:'project',title:'Folio',organization:'개인 프로젝트',period:'2026',description:'커리어 데이터 관리',achievements:'LLM용 데이터 정리',skills:['React'],sourceIds:[],status:'verified',sensitive:false})},cookie);
     assert.equal(manualFact.response.status,201);
     assert.equal(manualFact.data.data.title,'Folio');
@@ -330,7 +336,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(job.data.data.alwaysOpen,true);
     assert.equal(job.data.data.deadline,'');
     const analysis=await json('/api/v1/ai/jobs/analyze',{method:'POST',body:JSON.stringify({description:'React와 TypeScript 협업 경험'})},cookie);
-    assert.deepEqual(analysis.data.data.skills,['React','TypeScript','협업']);
+    assert.equal(analysis.response.status,404);
 
 
 
@@ -420,7 +426,11 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal((await rpc({jsonrpc:'2.0',method:'notifications/initialized'})).response.status,202);
     const listed=await rpc({jsonrpc:'2.0',id:2,method:'tools/list'});
     const toolNames=listed.data.result.tools.map(item=>item.name);
-    assert.ok(toolNames.includes('folio_overview')&&toolNames.includes('folio_add_recommendations')&&toolNames.includes('folio_save_application'));
+    assert.deepEqual(toolNames.sort(),[
+      'folio_add_career_fact','folio_add_recommendations','folio_advance_application','folio_decide_recommendation',
+      'folio_get','folio_get_career','folio_guide','folio_list','folio_mark_watch_checked','folio_overview',
+      'folio_save_application','folio_save_interview','folio_save_job','folio_save_watch_company'
+    ]);
     assert.equal(toolNames.some(item=>/delete/.test(item)),false,'no delete tools');
     assert.ok(!toolNames.includes('folio_save_vault_note'));
     assert.ok(!toolNames.includes('folio_save_document'));
@@ -522,6 +532,8 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(fact.structuredContent.status,'review');
     const career=await callTool('folio_get_career');
     assert.equal('phone' in career.structuredContent.profile,false,'contact details stay out by default');
+    assert.equal(career.structuredContent.waitingForReview,1);
+    assert.deepEqual(career.structuredContent.verifiedFacts.map(f=>f.title),['Folio','React 제품 개발']);
     const missing=await callTool('folio_get',{section:'tasks',id:'nope'});
     assert.equal(missing.isError,true);
     const unknown=await rpc({jsonrpc:'2.0',id:9,method:'tools/call',params:{name:'folio_delete_everything',arguments:{}}});
@@ -551,7 +563,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(fs.existsSync(secondUploadDir),false);
     const deletedSession=await json('/api/v1/auth/session',{},secondCookie);
     assert.equal(deletedSession.response.status,401);
-    console.log('PASS health security auth privacy bootstrap profile career-vault legacy-read applications interviews AI files export ai-keys mcp watch-companies reset logout account-delete');
+    console.log('PASS health security auth privacy bootstrap profile career-vault legacy-read applications interviews files export ai-keys mcp watch-companies reset logout account-delete');
   } finally {
     await stopServer();
     fs.rmSync(testDataDir,{recursive:true,force:true});
