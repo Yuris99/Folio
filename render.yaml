@@ -16,6 +16,8 @@ services:
         value: production
       - key: FOLIO_DATA_DIR
         value: /data
+      - key: FOLIO_ALLOWED_EMAILS
+        sync: false
       - key: APP_ORIGIN
         sync: false
       - key: GOOGLE_CLIENT_ID
@@ -24,15 +26,3 @@ services:
         sync: false
       - key: GOOGLE_REDIRECT_URI
         sync: false
-      - key: AI_PROVIDER
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: GEMINI_DEFAULT_MODEL
-        sync: false
-      - key: GEMINI_EXTRACTION_MODEL
-        sync: false
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: OPENAI_MODEL
-        value: gpt-5.4-mini

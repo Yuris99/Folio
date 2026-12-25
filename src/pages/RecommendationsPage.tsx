@@ -3,6 +3,7 @@ import { api } from '../api';
 import { EmptyState, PageHead } from '../components/Common';
 import { DateInput } from '../components/DateInput';
 import { Modal } from '../components/Modal';
+import { WatchCompanies } from '../components/WatchCompanies';
 import { PriorityEditor, type PriorityInput } from '../components/PriorityEditor';
 import { RecommendationDecisionModal, type DecisionKind, type DecisionPayload } from '../components/RecommendationDecision';
 import { FactList, KeyLine, RecommendationDetail, ScoreMark, TagEditor, TagList } from '../components/RecommendationDetail';
@@ -26,6 +27,10 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
   const [tagFilter, setTagFilter] = useState('');
   const [sort, setSort] = useState('recent');
   const [selectedId, setSelectedId] = useState(() => new URLSearchParams(window.location.search).get('posting') || '');
+  const [watchOpen, setWatchOpen] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.has('watch') || params.get('view') === 'watch';
+  });
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deciding, setDeciding] = useState<{ item: DiscoveredJob; kind: DecisionKind } | null>(null);
@@ -123,7 +128,16 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
   }
 
   return <>
-    <PageHead title="추천 공고" description="봇이나 내가 넣은 추천 공고를 보고 지원 관리에 추가하거나 거절하세요. 추가·거절 이유는 다음 추천의 기준이 됩니다." actions={<button className="button primary" onClick={() => setAdding(true)}>+ 공고 추가</button>} />
+    <PageHead title="추천 공고" description="직접 추가하거나 연결한 AI가 보낸 공고를 검토하세요. 등록하면 지원 관리와 공고보관함에 함께 저장됩니다." actions={<button className="button primary" onClick={() => setAdding(true)}>+ 공고 추가</button>} />
+    <section className="watch-fold">
+      <button className="button" aria-expanded={watchOpen} onClick={() => {
+        const url = new URL(window.location.href);
+        if (watchOpen) url.searchParams.delete('watch'); else url.searchParams.set('watch', '1');
+        window.history.replaceState(null, '', url);
+        setWatchOpen(!watchOpen);
+      }}>관심 기업 {workspace.watchCompanies.length}곳 {watchOpen ? '접기' : '관리'}</button>
+      {watchOpen && <WatchCompanies workspace={workspace} navigate={navigate} mutate={mutate} openPosting={setSelectedId} />}
+    </section>
     {message && <p className="discovery-notice" role="status">{message}</p>}
     {error && !deciding && !adding && !deleting && <p className="discovery-notice error" role="alert">{error}</p>}
     <div className="discovery-toolbar"><div className="section-tabs discovery-tabs">{tabs.map(value => <button key={value} className={tab === value ? 'active' : ''} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}<small>{eligible.filter(item => matchesRecommendationTab(item, value)).length}</small></button>)}</div><label className="application-search"><span aria-hidden="true">⌕</span><input aria-label="추천 공고 검색" placeholder="회사·직무·사유 검색" value={query} onChange={event => setQuery(event.target.value)} /></label><select aria-label="추천 공고 정렬" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">최근 추가순</option><option value="fit">추천순</option><option value="deadline">마감 임박순</option></select></div>
@@ -222,9 +236,9 @@ function AddPosting({ workspace, busy, error, onClose, onSave }: { workspace: Wo
       <label>태그 <small>(쉼표로 구분)</small><input value={extra.tags} onChange={setMore('tags')} placeholder="예: 재택, 1순위" /></label>
     </div>
     <label>추천 사유<textarea value={draft.reason} onChange={set('reason')} rows={3} maxLength={2000} placeholder="예: Spring API 경험과 업무가 맞고, 서울 근무라 희망 조건과 같습니다." /></label>
-    <fieldset className="add-posting-levels"><legend>5단계 평가 <small>(선택 · 등록 후 지원 건을 만들면 평가가 이어집니다. 직무선호도는 예상값으로 넣고, 내 직무선호도는 지원 건에서 정합니다)</small></legend>
+    {workspace.preferences.scoring === 'junior' && <fieldset className="add-posting-levels"><legend>5단계 평가 <small>(선택 · 등록 후 지원 건을 만들면 평가가 이어집니다. 직무선호도는 예상값으로 넣고, 내 직무선호도는 지원 건에서 정합니다)</small></legend>
       <PriorityEditor value={levels} onChange={setLevels} job={{ deadline: draft.deadline, alwaysOpen: false }} status="관심" profile={workspace.profile} description={draft.description} expectedOnly />
-    </fieldset>
+    </fieldset>}
     <details className="add-posting-extra"><summary>회사·공고 정보 더 넣기 <small>(선택 · 상세 화면에 한 번에 보여요)</small></summary>
       <div className="add-posting-grid">
         <label>추천도 <small>(0~100점)</small><input type="number" min={0} max={100} step={1} value={extra.score} onChange={setMore('score')} placeholder="예: 85" /></label>

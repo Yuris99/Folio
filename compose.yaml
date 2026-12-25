@@ -3,13 +3,14 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "4173:4173"
+      - "127.0.0.1:4173:4173"
     env_file:
       - .env
     environment:
       NODE_ENV: production
       PORT: 4173
       FOLIO_DATA_DIR: /data
+      FOLIO_ALLOWED_EMAILS: "${FOLIO_ALLOWED_EMAILS:?Set the allowed Google email list first}"
     volumes:
       - folio-data:/data
 

@@ -9,6 +9,7 @@ export const emptyProfile: Profile = {
 };
 
 export const emptyWorkspace: Workspace = {
+  preferences: { scoring: 'off', stages: 'simple' },
   profile: emptyProfile,
   stories: [], jobs: [], applications: [], archivedApplications: [], tasks: [], docs: [], interviews: [], attachments: [],
   careerVaultVersion: 1, careerSources: [], careerFacts: []
@@ -47,6 +48,8 @@ export function normalizeProfile(value: Partial<Profile> | undefined): Profile {
 
 export function normalizeWorkspace(value: Partial<Workspace> | undefined): Workspace {
   return {
+    // Workspaces created before presets keep their scoring and stage choices.
+    preferences: value?.preferences ?? { scoring: 'junior', stages: 'korean' },
     profile: normalizeProfile(value?.profile),
     stories: array(value?.stories),
     jobs: array(value?.jobs),

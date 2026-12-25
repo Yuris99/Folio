@@ -9,7 +9,7 @@ import type { View, Workspace } from '../types';
 import { newWatchPostings } from '../watch';
 import { matchesApplicationTab, statsApplications, applicationStats, scheduleWorkspace, dateLabel, daysUntil, duplicatesJobDeadline, normalizedApplicationStatus } from '../utils';
 
-export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
+export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View, params?: Record<string, string>) => void; mutate: Mutation }) {
   const workspace = useMemo(() => scheduleWorkspace(fullWorkspace), [fullWorkspace]);
   // 일정에서는 불합격을 숨겨도 전체 지원 수는 지원 관리와 같습니다.
   const applicationCount = useMemo(() => fullWorkspace.applications.filter((item) => matchesApplicationTab(item.status, '전체')).length, [fullWorkspace.applications]);
@@ -33,7 +33,6 @@ export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { works
   const calendarStart = new Date(today.getFullYear(), today.getMonth(), 1 - monthStart.getDay());
   const monthDays = Array.from({ length: 42 }, (_, index) => { const date = new Date(calendarStart); date.setDate(calendarStart.getDate() + index); return date; });
   const stats = useMemo(() => applicationStats(statsApplications(fullWorkspace)), [fullWorkspace]);
-  const hasProfile = workspace.careerFacts.some((fact) => fact.status === 'verified');
   const watchNew = newWatchPostings(fullWorkspace);
   const watchNewCompanies = [...new Set(watchNew.map((item) => fullWorkspace.watchCompanies.find((company) => company.id === item.watchId)?.name || item.company))];
 
@@ -43,16 +42,15 @@ export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { works
   }
 
   function openPreparingApplications() {
-    const url = new URL(window.location.href);
-    url.searchParams.set('status', '지원 준비');
-    url.searchParams.set('sort', 'deadline');
-    window.history.replaceState(null, '', url);
-    navigate('applications');
+    navigate('applications', { status: '지원 준비', sort: 'deadline' });
   }
 
   return <>
     <div className="page-head compact-head"><div><h1>오늘의 지원 현황</h1></div><span className="home-clock"><b>{new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(clock)}</b><small>{new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' }).format(clock)}</small></span></div>
-    {!applicationCount && <div className="onboarding-strip"><div><strong>{hasProfile ? '첫 지원을 등록해 시작하세요.' : '먼저 이력서를 커리어 데이터로 정리하세요.'}</strong><span>{hasProfile ? '회사와 직무, 마감일만 입력하면 됩니다.' : '확인된 데이터는 ChatGPT에서 바로 사용할 수 있습니다.'}</span></div><div>{!hasProfile && <button className="button" onClick={() => navigate('career')}>이력서 정리</button>}<button className="button primary" onClick={() => navigate('applications')}>지원 추가</button></div></div>}
+    {!applicationCount && <div className="onboarding-strip">
+      <div><strong>첫 지원을 기록하세요.</strong><span>회사와 직무만 입력하세요. 마감과 면접 일정은 나중에 추가할 수 있어요.</span></div>
+      <div><button className="button primary" onClick={() => navigate('applications', { new: '1' })}>지원 추가</button></div>
+    </div>}
     {!!urgentDeadlines.length && <section className="home-deadline-priority" aria-labelledby="home-deadline-title">
       <div className="home-deadline-heading"><div><h2 id="home-deadline-title">마감 임박 <span>{urgentDeadlines.length}개</span></h2><small>7일 이내 마감하는 지원 공고</small></div><button className="text-button" onClick={openPreparingApplications}>지원 관리 →</button></div>
       <div className="home-deadline-cards">{urgentDeadlines.map(job => {
@@ -75,7 +73,7 @@ export function HomePage({ workspace: fullWorkspace, navigate, mutate }: { works
       <div className="home-record-rate" title="지원 관리에서 직접 기록한 서류 결과로 계산합니다. 결과 대기 중인 지원은 제외됩니다."><small>서류 합격률</small><b>{stats.passRate === null ? '–' : `${stats.passRate}%`}</b><span>합격 {stats.passed} · 탈락 {stats.failed} · 대기 {stats.pending}</span></div>
       <div className="home-record-milestone"><div><small>제출한 원서</small><b>{stats.submitted}<span className="unit">개</span></b></div><div className="home-record-goal"><span>다음 목표 <b>{stats.nextMilestone}개</b>까지 {stats.nextMilestone - stats.submitted}개 🎉</span><span className="progress"><i style={{ width: `${stats.milestoneProgress}%` }} /></span></div></div>
     </button>}
-    {watchNew.length > 0 && <button type="button" className="home-watch-alert" onClick={() => navigate('watch')}><span aria-hidden="true">★</span><div><strong>관심 기업에 새 공고 {watchNew.length}개</strong><small>{watchNewCompanies.slice(0, 3).join(', ')}{watchNewCompanies.length > 3 ? ` 외 ${watchNewCompanies.length - 3}곳` : ''}</small></div><i>보러 가기 →</i></button>}
+    {watchNew.length > 0 && <button type="button" className="home-watch-alert" onClick={() => navigate('recommendations', { watch: '1' })}><span aria-hidden="true">★</span><div><strong>관심 기업에 새 공고 {watchNew.length}개</strong><small>{watchNewCompanies.slice(0, 3).join(', ')}{watchNewCompanies.length > 3 ? ` 외 ${watchNewCompanies.length - 3}곳` : ''}</small></div><i>보러 가기 →</i></button>}
     <HomeRecommendations discovery={fullWorkspace.discovery} navigate={navigate} mutate={mutate} />
     <div className="grid dashboard-grid home-panels">
       <article className="card home-calendar-card"><div className="section-head"><div><h2>{today.getMonth() + 1}월 일정</h2><small>오늘 {dateLabel(dateKey(today))}</small></div><button className="text-button" onClick={() => navigate('calendar')}>전체 달력 →</button></div><div className="home-calendar-overview"><div className="home-mini-month"><div className="home-mini-weekdays">{['일','월','화','수','목','금','토'].map((day) => <span key={day}>{day}</span>)}</div><div className="home-mini-days">{monthDays.map((date) => { const key = dateKey(date); const count = allEvents.filter((event) => event.date.slice(0, 10) === key).length; const isToday = key === dateKey(today); const outside = date.getMonth() !== today.getMonth(); return <button className={`${isToday ? 'today' : ''} ${outside ? 'outside' : ''}`} key={key} onClick={() => navigate('calendar')}><b>{date.getDate()}</b>{count > 0 && <i>{count}</i>}</button>; })}</div></div><div className="home-upcoming-list">{events.map((event) => <button className={`home-event-${event.type}`} key={`${event.date}-${event.title}`} onClick={() => openJob(event.jobId)}><time>{dateLabel(event.date)}</time><strong>{event.title}</strong><small>{event.detail}</small></button>)}{!events.length && <p className="empty-note">등록된 일정이 없습니다.</p>}</div></div></article>

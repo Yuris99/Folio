@@ -135,17 +135,20 @@ assert(archivedSchedule.interviews.length === 1, "archiving rejection does not r
 const { readFileSync } = await import("node:fs");
 const { runInNewContext } = await import("node:vm");
 const serverSource = readFileSync(new URL("./server.js", import.meta.url), "utf8");
-const calendarCode = serverSource.slice(serverSource.indexOf("function calendarTime("), serverSource.indexOf("function extractResponseText("));
+const calendarCode = serverSource.slice(serverSource.indexOf("function completePastProcessSteps("), serverSource.indexOf("function assertDataDirectoryWritable(")) +
+  serverSource.slice(serverSource.indexOf("function checkCalendarConnection("), serverSource.indexOf("function calendarSyncFailure("));
 const requests = [];
-const context = { calendarAccessToken:async()=>"test-token", now:()=>"2099-01-01", saveDb:()=>{}, fetch:async(url, options)=>{requests.push({url,method:options.method}); return {ok:true,status:204};} };
+const context = { structuredClone, AbortSignal, GOOGLE_CLIENT_ID:"", GOOGLE_CLIENT_SECRET:"", URLSearchParams, db:{users:{}}, now:()=>"2099-01-01", saveUser:(user,changes)=>Object.assign(user,changes), fetch:async(url, options)=>{if(url.includes("oauth2."))return Response.json({access_token:"test-token"});requests.push({url,method:options.method}); return {ok:true,status:204};} };
 runInNewContext(calendarCode, context);
 const built = context.folioCalendarEvents(scheduleFixture);
 assert(built.events.length === 1 && built.events[0].key === "interview:visible", "Google calendar excludes rejected deadline, process and interview");
 const deadlineFixture = { applications: [{id:"b",jobId:"k",status:"지원 준비",processSteps:[{id:"doc",name:"서류 마감",date:"2099-02-01T18:00",status:"예정"},{id:"moved",name:"서류 마감",date:"2099-02-05",status:"예정"},{id:"int",name:"1차 면접",date:"2099-02-10T14:00",status:"예정"}]}], archivedApplications: [], jobs:[{id:"k",company:"회사",role:"개발자",deadline:"2099-02-01T18:00"}], interviews:[], tasks:[] };
 const deadlineKeys = context.folioCalendarEvents(deadlineFixture).events.map((item) => item.key).sort();
 assert(JSON.stringify(deadlineKeys) === JSON.stringify(["job:k","process:b:int","process:b:moved"]), "document deadline step is not duplicated when it matches the job deadline");
-const user = {workspace:{...scheduleFixture,interviews:[scheduleFixture.interviews[0]]},googleCalendar:{eventIds:{"job:j":"deadline-event","process:a:step":"process-event","interview:hidden":"interview-event"}}};
+const user = {id:"u",workspace:{...scheduleFixture,interviews:[scheduleFixture.interviews[0]]},googleCalendar:{refreshToken:"test",eventIds:{"job:j":"deadline-event","process:a:step":"process-event","interview:hidden":"interview-event"}}};
+context.db.users.u = user;
 const synced = await context.syncGoogleCalendar(user);
+assert(Object.keys(user.googleCalendar.eventIds).length === 0 && user.googleCalendar.lastSyncedAt === synced.lastSyncedAt, "calendar save reflects removed entries");
 assert(synced.removed === 3 && synced.total === 0, "previously synced rejected events removed");
 assert(requests.length === 3 && requests.every(item=>item.method === "DELETE"), "no rejected events recreated");
 console.log("PASS rejection filtering and Google Calendar cleanup");

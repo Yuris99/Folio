@@ -31,7 +31,8 @@ before(async () => {
   server = spawn(process.execPath, ['server.js'], {
     cwd: __dirname, stdio: ['ignore', 'pipe', 'inherit'],
     env: { ...process.env, FOLIO_DATA_DIR: dir, PORT: String(port), NODE_ENV: 'development',
-      APP_ORIGIN: origin, GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', OPENAI_API_KEY: '', GEMINI_API_KEY: '' }
+      APP_ORIGIN: origin, FOLIO_TEST: '1', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '',
+      FOLIO_ATTACHMENT_LIMIT_BYTES: '1000', FOLIO_WORKSPACE_LIMIT_BYTES: '20000000' }
   });
   const [ready] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(10000) });
   assert.match(String(ready), /Folio is running/);
@@ -49,6 +50,10 @@ before(async () => {
     socket.close();
   });
   await page.request.get(origin + '/api/v1/auth/google', { maxRedirects: 0 });
+  // Exercise the historical full form in the original regression matrix.
+  await page.request.put(origin + '/api/v1/preferences', {
+    data: { scoring: 'junior', stages: 'korean' }, failOnStatusCode: true
+  });
 });
 
 after(async () => {
@@ -224,11 +229,13 @@ test('5. 공고 저장에서 마감을 비우고 지원을 만들면 마감 미�
   await dialog.locator('[name=company]').fill(company);
   await dialog.locator('[name=role]').fill('기획');
   await dialog.locator('[name=description]').fill('가상 공고의 업무 설명');
-  await dialog.getByRole('button', { name: '분석하고 저장' }).click();
+  await dialog.getByRole('button', { name: '공고 저장', exact: true }).click();
   await page.getByRole('button', { name: '지원 건 만들기' }).click();
   await card(company).waitFor();
   const { job, item } = await applicationFor(company);
   const [step] = item.processSteps;
+  assert.equal(job.description, '가상 공고의 업무 설명');
+  assert.deepEqual(job.skills, []);
   assert.deepEqual([initial, job.deadline, step.date, step.dateTbd, step.status], ['', '', '', true, '예정']);
 });
 
@@ -516,4 +523,163 @@ test('미정 서류를 공고에 맞춰도 별도로 입력한 면접 날짜는 
   assert.equal(item.processSteps[0].date, deadline);
   assert.equal(item.processSteps[0].dateTbd, false);
   assert.deepEqual([item.nextProcess, item.next, item.nextDate], ['면접', '면접', nextDate]);
+});
+
+test('마감 변경과 별도 면접 날짜', async () => {
+  const company = '가상조율', nextDate = '2099-06-01';
+  await api('applications', { company, role: '기획', deadline: '2099-03-01T18:00', nextProcess: '면접 (조율 중)', nextDate,
+    processSteps: [{ id: 's', name: '서류 마감', status: '예정', date: '2099-03-01T18:00' }] });
+  await page.goto(origin + '/?view=applications');
+  await card(company).getByLabel('지원 수정').click();
+  await form().getByLabel('서류 마감 일시 날짜', { exact: true }).fill('2099-03-25');
+  await save();
+  const { item } = await applicationFor(company);
+  assert.equal(item.processSteps[0].date, '2099-03-25T18:00');
+  assert.equal(item.nextDate, nextDate);
+});
+
+test('종료된 기록에 서류 단계를 만들지 않음', async () => {
+  const found = [];
+  for (const status of ['합격', '포기']) {
+    const company = '가상종료' + status;
+    await api('applications', { company, role: '기획', status });
+    await page.goto(origin + '/?view=applications');
+    await card(company).getByLabel('지원 수정').click();
+    await save();
+    const { item } = await applicationFor(company);
+    found.push([item.nextProcess, item.processSteps]);
+  }
+  assert.deepEqual(found, [['', []], ['', []]]);
+});
+
+test('직무선호도 해제', async () => {
+  const company = '가상선호';
+  await api('applications', { company, role: '기획', careerGrade: 'A', expectedGrade: 'B', companyScore: 4, locationScore: 9 });
+  await page.goto(origin + '/?view=applications');
+  await card(company).getByLabel('지원 수정').click();
+  await form().locator('summary').filter({hasText:'점수 평가'}).click();
+  await form().getByTitle('직무선호도 A', {exact:true}).click();
+  await save();
+  const { item } = await applicationFor(company);
+  assert.equal(item.expectedGrade, 'B');
+  assert.equal(item.careerGrade, undefined);
+  assert.deepEqual([item.companyScore, item.locationScore, item.careerLevel], [4, 9, 0]);
+});
+
+test('서류 작성 중에서 뒤로 가면 홈 주소에 필터가 남지 않음', async () => {
+  await page.goto(origin);
+  await page.getByRole('button', { name: /서류 작성 중/ }).click();
+  assert.equal(new URL(page.url()).searchParams.get('sort'), 'deadline');
+  await page.goBack();
+  assert.equal(new URL(page.url()).search, '');
+});
+
+test('기존 미정 지원의 빈 단계는 메모만 고쳐도 유지', async () => {
+  const company = '모의빈단계';
+  await api('applications', { company, role: '연구', status: '전형 진행', processSteps: [] });
+  await page.goto(origin + '/?view=applications');
+  await card(company).getByLabel('지원 수정').click();
+  await form().locator('summary').filter({hasText:'참고 링크'}).click();
+  await form().locator('[name=memo]').fill('일정 확인');
+  await save();
+  const { item } = await applicationFor(company);
+  assert.deepEqual([item.processSteps, item.nextProcess, item.nextDate], [[], '', '']);
+});
+
+test('지원 양식 변경과 이전 주소 이동', async () => {
+  const original = (await api('account/export')).workspace.applications;
+  for (const [from, to] of [['watch','recommendations'],['tasks','calendar'],['documents','settings'],['consultations','settings'],['vault','settings']]) {
+    await page.goto(origin + '/?view=' + from);
+    await page.waitForURL(url => url.searchParams.get('view') === to);
+    if (from === 'watch') await page.getByRole('button',{name:'+ 관심 기업',exact:true}).waitFor();
+  }
+  await page.locator('.folio-settings select').first().selectOption('off');
+  await page.locator('.folio-settings select').last().selectOption('simple');
+  const done = page.waitForResponse(r => r.url().endsWith('/preferences') && r.status() === 200);
+  await page.getByRole('button',{name:'양식 저장'}).click();
+  await done;
+  await page.goto(origin + '/?view=applications');
+  await page.getByRole('button', { name: '지원 추가', exact: true }).click();
+  assert.equal(await page.locator('.priority-score,.prio-editor').count(),0);
+  await form().locator('summary').filter({hasText:'상세 전형'}).click();
+  assert.equal(await form().getByText('+ 코딩 테스트',{exact:true}).count(),0);
+  assert.deepEqual((await api('account/export')).workspace.applications, original);
+});
+
+test('마지막 단계 이름만 편집하면 이전 단계의 저장 상태와 원문은 그대로 유지',async()=>{
+  const company='모의단계';
+  const first={id:'old',name:'1차 면접',date:'2001-05-01',status:'예정'};
+  const last={id:'new',name:'2차 면접',date:'2099-05-01',status:'예정'};
+  await api('applications',{company,role:'기획',status:'전형 진행',processSteps:[first,last]});
+  await page.goto(origin+'/?view=applications');
+  await card(company).getByLabel('지원 수정').click();
+  await form().locator('summary').filter({hasText:'상세 전형'}).click();
+  await form().getByRole('button',{name:/1차 면접 상태 완료/}).waitFor();
+  await form().getByLabel('2번째 단계명').fill('최종 면접');
+  await save();
+  const saved=(await api('account/export')).workspace.applications.find(item=>item.processSteps?.some(s=>s.id==='old'&&s.date===first.date));
+  assert.deepEqual(saved.processSteps,[first,{...last,name:'최종 면접'}]);
+  await card(company).getByLabel('지원 수정').click();
+  await form().locator('summary').filter({hasText:'상세 전형'}).click();
+  await form().getByLabel('1번째 단계명').fill('이전 면접');
+  await save();
+  const edited=(await api('account/export')).workspace.applications.find(item=>item.id===saved.id);
+  assert.deepEqual([edited.nextProcess,edited.nextDate],[saved.nextProcess,saved.nextDate]);
+  assert.deepEqual(edited.processSteps[1],saved.processSteps[1]);
+});
+
+test('커리어 원본은 그대로 보관하고 직접 등록한 항목만 수정하고 확인', async () => {
+  await page.goto(origin + '/?view=career');
+  await page.getByRole('button', { name: /자료 보관함/ }).click();
+  const pdf = Buffer.from('%PDF-1.4\nSample\n%%EOF');
+  await page.locator('.source-actions input[type=file]').setInputFiles({
+    name:'한도 확인.pdf',mimeType:'application/pdf',buffer:Buffer.concat([pdf,Buffer.alloc(1000)])
+  });
+  await page.getByRole('alert').filter({hasText:/첨부.*용량/}).waitFor();
+  assert.equal((await api('bootstrap')).careerSources.length,0);
+  await page.locator('.source-actions input[type=file]').setInputFiles({
+    name: '모의 이력서.pdf', mimeType: 'application/pdf', buffer: pdf
+  });
+  await page.getByText('모의 이력서.pdf', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '텍스트 붙여넣기' }).click();
+  const dialog = page.getByRole('dialog');
+  const original = '포트폴리오\n검색 화면의 응답 시간을 측정했습니다.';
+  await dialog.locator('[name=name]').fill('작업 기록');
+  const text = dialog.locator('[name=rawText]');
+  await text.fill('가'.repeat(150_001));
+  const warning = page.waitForEvent('dialog');
+  const submit = dialog.getByRole('button', { name: '원본 저장' }).click();
+  const alert = await warning;
+  await alert.accept();
+  await submit;
+  assert.match(alert.message(), /150,000/);
+  assert.equal((await text.inputValue()).length, 150_001);
+  await text.fill(original);
+  await dialog.getByRole('button', { name: '원본 저장' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  await page.reload();
+  await page.getByRole('button', { name: /자료 보관함/ }).click();
+  await page.locator('.source-card').filter({ hasText: '작업 기록' }).getByText('열기').click();
+  assert.equal(await dialog.getByLabel('원문').inputValue(), original);
+  await dialog.getByRole('button', { name: '닫기' }).click();
+  const data = await api('bootstrap');
+  assert.equal(data.careerSources.length, 2);
+  assert.deepEqual(data.careerFacts, []);
+  const file = data.careerSources.find(source => source.attachmentId);
+  assert.deepEqual(await (await page.request.get(origin + '/api/v1/files/' + file.attachmentId)).body(), pdf);
+
+  await page.locator('.vault-overview').getByText('내 커리어').click();
+  await page.getByRole('button', { name: /가져온 정보 검토함/ }).click();
+  await page.getByRole('button', { name: '정보 직접 추가' }).click();
+  await dialog.locator('[name=title]').fill('검색 화면');
+  await dialog.getByLabel('작업 기록').check();
+  await dialog.getByRole('button', { name: '저장' }).click();
+  await page.locator('.fact-card').getByText('수정').click();
+  await dialog.locator('[name=title]').fill('검색 화면 개선');
+  await dialog.locator('[name=status]').selectOption('verified');
+  await dialog.getByRole('button', { name: '저장' }).click();
+  await page.locator('.fact-card').getByText('확인 완료', { exact: true }).waitFor();
+  const saved = await api('bootstrap');
+  assert.deepEqual(saved.careerFacts.map(f => [f.title, f.status, f.sourceIds]),
+    [['검색 화면 개선', 'verified', [data.careerSources.find(source => source.rawText).id]]]);
 });

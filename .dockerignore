@@ -15,3 +15,8 @@ DEPLOYMENT.md
 plan.md
 test-server.js
 preflight.js
+nas-data/
+frontend-env/
+*.bak
+*.db
+folio-export-*.json

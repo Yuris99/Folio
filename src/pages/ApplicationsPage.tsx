@@ -1,7 +1,7 @@
 import { DateInput } from '../components/DateInput';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
-import { EmptyState, PageHead, SupportTabs } from '../components/Common';
+import { EmptyState, PageHead } from '../components/Common';
 import { Modal } from '../components/Modal';
 import { DateTimeInput } from '../components/DateTimeInput';
 import { DeadlineCountdown } from '../components/DeadlineCountdown';
@@ -36,6 +36,8 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const scoring = workspace.preferences.scoring === 'junior';
+  const stageChoices = workspace.preferences.stages === 'simple' ? ['서류 마감', '면접', '최종 결과'] : nextProcesses;
   const [processSteps, setProcessSteps] = useState<ApplicationProcessStep[]>([]);
   const [alignStepId, setAlignStepId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -55,7 +57,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
   const [statusFilter, setStatusFilter] = useState(() => new URLSearchParams(window.location.search).get('status') || '전체');
   const [gradeFilter, setGradeFilter] = useState('전체');
   const [priorityFilter, setPriorityFilter] = useState('전체');
-  const [sortBy, setSortBy] = useState<ApplicationSort>(() => { const value = new URLSearchParams(window.location.search).get('sort'); return ['recent', 'priority', 'grade', 'deadline', 'waiting', 'company'].includes(value || '') ? value as ApplicationSort : 'deadline'; });
+  const [sortBy, setSortBy] = useState<ApplicationSort>(() => { const value = new URLSearchParams(window.location.search).get('sort'); return (scoring || !['priority','grade'].includes(value || '')) && ['recent', 'priority', 'grade', 'deadline', 'waiting', 'company'].includes(value || '') ? value as ApplicationSort : 'deadline'; });
   const [pinFirst, setPinFirst] = useState(true);
   const [consideringOnly, setConsideringOnly] = useState(false);
   const [workspaceJobId, setWorkspaceJobId] = useState<string | null>(null);
@@ -148,7 +150,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     const applicationJob = application ? getJob(workspace, application) : undefined;
     const deadline = applicationJob?.deadline || '';
     const stepDate = legacyStep ? application?.nextDate || '' : deadline;
-    const steps: ApplicationProcessStep[] = application?.processSteps?.length ? application.processSteps : [
+    const steps: ApplicationProcessStep[] = application?.processSteps?.length ? application.processSteps : application && !legacyStep ? [] : [
       { id: crypto.randomUUID(), name: legacyStep || '서류 마감', date: stepDate, dateTbd: !stepDate, status: '예정' }
     ];
     setProcessSteps(steps);
@@ -167,6 +169,14 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     setPriorityInput(priority);
     setModalOpen(true);
   }
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('new') !== '1') return;
+    url.searchParams.delete('new');
+    window.history.replaceState(null, '', url);
+    open();
+  }, []);
 
   function addProcessStep(name = '') {
     const id = crypto.randomUUID();
@@ -206,12 +216,19 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const stepsEdited = processSteps !== initial.current?.steps;
-    const noHistory = !editing?.processSteps?.length && !editing?.nextProcess && !editing?.next && !editing?.nextDate;
     // 전형을 직접 편집한 경우에만 이름과 할 일을 정리합니다.
-    const savedSteps = stepsEdited ? processSteps.filter((step) => step.name.trim()).map((step) => ({
-      ...step, name: step.name.trim(),
-      todos: (step.todos || []).filter((todo) => todo.text.trim()).map((todo) => ({ ...todo, text: todo.text.trim() }))
-    })) : [...processSteps];
+    const originalSteps = initial.current?.steps || [];
+    const savedSteps = stepsEdited ? processSteps.flatMap((step) => {
+      if (originalSteps.includes(step)) return [step];
+      const previous = originalSteps.find(item => item.id === step.id);
+      const name = previous?.name === step.name ? step.name : step.name.trim();
+      if (!name) return [];
+      const edited = { ...step, name };
+      if (step.todos && step.todos !== previous?.todos) {
+        edited.todos = step.todos.filter(todo => todo.text.trim()).map(todo => ({ ...todo, text: todo.text.trim() }));
+      }
+      return [edited];
+    }) : [...processSteps];
     const first = savedSteps[0];
     const syncDeadline = first?.name.trim() === '서류 마감' && followsDeadline(first);
     if (syncDeadline) savedSteps[0] = { ...first, date: deadline, dateTbd: !deadline, ...(first.timeTbd && { timeTbd: false }) };
@@ -233,17 +250,36 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
       // 옛 nextProcess/nextDate만 있는 기록은 보존하고, 실제로 연결된 서류 단계만 맞춥니다.
       const changes: Partial<ApplicationPayload> = {};
       const documentNext = (editing.nextProcess || editing.next)?.trim() === '서류 마감';
-      if (stepsEdited || noHistory) Object.assign(changes, stepFields);
+      if (stepsEdited) Object.assign(changes, stepFields);
       else if (editing.processSteps?.length && syncDeadline) {
         changes.processSteps = savedSteps;
-        if (nextStep === savedSteps[0] && (!aligning || documentNext)) changes.nextDate = deadline;
+        if (nextStep === savedSteps[0] && (documentNext || !(editing.nextProcess || editing.next || editing.nextDate))) changes.nextDate = deadline;
       } else if (!editing.processSteps?.length && syncDeadline && documentNext) {
         changes.nextDate = deadline;
       }
-      await mutate('지원 수정', () => api.updateApplication(editing.id, {
-        ...fields, ...changes,
-        ...(priorityInput !== initial.current?.priority && priorityFields)
-      }));
+      const before = initial.current?.priority;
+      if (before && scoring) {
+        // Clearing one grade must not convert unrelated legacy scores to the new scale.
+        if (priorityInput.careerGrade !== before.careerGrade) changes.careerGrade = priorityInput.careerGrade;
+        if (priorityInput.expectedGrade !== before.expectedGrade) changes.expectedGrade = priorityInput.expectedGrade;
+        for (const key of ['careerLevel', 'compensationLevel', 'passLevel', 'workLevel'] as const) {
+          if (priorityInput[key] === before[key]) continue;
+          changes[key] = priorityInput[key];
+          if (!changes[key]) {
+            if (key === 'careerLevel') changes.companyScore = 0;
+            if (key === 'compensationLevel') changes.compensationScore = 0;
+            if (key === 'passLevel') changes.applicationFitScore = changes.processScore = 0;
+            if (key === 'workLevel') changes.locationScore = 0;
+          }
+        }
+      }
+      const previous = {
+        ...editing, ...originalJob,
+        considering: Boolean(editing.considering), alwaysOpen: Boolean(originalJob?.alwaysOpen)
+      };
+      const editedFields = Object.fromEntries(Object.entries(fields).filter(([key, value]) =>
+        value !== (previous[key as keyof typeof previous] ?? '')));
+      await mutate('지원 수정', () => api.updateApplication(editing.id, { ...editedFields, ...changes }));
     } else await mutate('지원 추가', async () => {
       // 새 지원에서 비운 공고 필드는 POST에서 생략합니다. 수정 창은 지운 값을 그대로 PATCH합니다.
       const payload = {
@@ -349,8 +385,8 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     <PageHead kicker="APPLICATIONS" title="지원 관리" description="작성 중인 서류부터 종료된 지원까지 모두 기록합니다." />
     {calendarWarning && <p className="calendar-sync-state error" role="status">{calendarWarning}</p>}
     {advanced && <p className="calendar-sync-state advance-notice" role="status"><span>{advanced.message}</span><span className="advance-notice-actions"><button type="button" className="text-button" onClick={() => void undoAdvance().catch(() => undefined)}>되돌리기</button><button type="button" className="text-button" onClick={() => setAdvanced(null)} aria-label="알림 닫기">닫기</button></span></p>}
-    {rejectId && <Modal title="불합격 사유" kicker="APPLICATION RESULT" onClose={() => { if (!rejectSaving) setRejectId(''); }}><form onSubmit={(event) => { event.preventDefault(); void saveRejection(); }}><label>사유 메모 (선택)<textarea autoFocus rows={5} value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="안내받은 사유나 다음 지원에 참고할 내용을 적어 주세요." /></label><fieldset className="reject-stage"><legend>어느 단계에서 불합격했나요?</legend><div>{rejectStageOptions.map((option) => <label key={option.value || 'none'} className={rejectStage === option.value ? 'active' : ''}><input type="radio" name="rejectStage" checked={rejectStage === option.value} onChange={() => setRejectStage(option.value)} />{option.label}</label>)}</div><small>{rejectStage ? '고른 단계에 불합격, 그 앞 단계에는 합격이 기록돼 통계에 반영돼요.' : '단계별 통과율에는 반영되지 않아요.'}</small></fieldset><p className="empty-note">불합격 탭에만 표시되며 관련 일정과 할 일은 숨겨집니다.</p><div className="modal-actions"><button type="button" className="button ghost" disabled={rejectSaving} onClick={() => setRejectId('')}>취소</button><button className="button primary" disabled={rejectSaving}>{rejectSaving ? '저장 중…' : '불합격으로 저장'}</button></div></form></Modal>}
-    <div className="view-actions"><SupportTabs active="applications" navigate={navigate} /><div className="view-actions-buttons"><button className="button ghost" onClick={() => navigate('jobs')}>공고보관함</button><button className="button primary" onClick={() => open()}><Icon name="plus" size={16} />지원 추가</button></div></div>
+    {rejectId && <Modal title="불합격 사유" kicker="APPLICATION RESULT" onClose={() => { if (!rejectSaving) setRejectId(''); }}><form onSubmit={(event) => { event.preventDefault(); void saveRejection(); }}><label>사유 메모 (선택)<textarea autoFocus rows={5} value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="안내받은 사유나 다음 지원에 참고할 내용을 적어 주세요." /></label><fieldset className="reject-stage"><legend>어느 단계에서 불합격했나요?</legend><div>{rejectStageOptions.map((option) => <label key={option.value || 'none'} className={rejectStage === option.value ? 'active' : ''}><input type="radio" name="rejectStage" checked={rejectStage === option.value} onChange={() => setRejectStage(option.value)} />{option.label}</label>)}</div><small>{rejectStage ? '고른 단계에 불합격, 그 앞 단계에는 합격이 기록돼 통계에 반영돼요.' : '단계별 통과율에는 반영되지 않아요.'}</small></fieldset><p className="empty-note">전체와 불합격 탭에 표시되고 관련 일정은 숨겨집니다.</p><div className="modal-actions"><button type="button" className="button ghost" disabled={rejectSaving} onClick={() => setRejectId('')}>취소</button><button className="button primary" disabled={rejectSaving}>{rejectSaving ? '저장 중…' : '불합격으로 저장'}</button></div></form></Modal>}
+    <div className="view-actions"><strong>지원 현황</strong><div className="view-actions-buttons"><button className="button ghost" onClick={() => navigate('jobs')}>공고보관함</button><button className="button primary" onClick={() => open()}><Icon name="plus" size={16} />지원 추가</button></div></div>
     <section className="app-overview" aria-label="지원 요약">
       <button type="button" className="app-pass-rate" onClick={() => navigate('stats')} title="통계에서 자세히 보기">
         <span className="app-pass-label">서류 합격률</span>
@@ -369,12 +405,12 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
     </div>}
     <div className="app-toolbar">
       <label className="app-search"><Icon name="search" size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="회사 또는 직무 검색" /></label>
-      <select className="app-sort" value={sortBy} onChange={(event) => setSortBy(event.target.value as ApplicationSort)} aria-label="지원 정렬"><option value="priority">우선순위순</option><option value="deadline">마감 임박순</option><option value="waiting">대기 오래된순</option><option value="grade">직무선호도순</option><option value="recent">최근 추가순</option><option value="company">회사명순</option></select>
+      <select className="app-sort" value={sortBy} onChange={(event) => setSortBy(event.target.value as ApplicationSort)} aria-label="지원 정렬">{scoring && <option value="priority">우선순위순</option>}<option value="deadline">마감 임박순</option><option value="waiting">대기 오래된순</option>{scoring && <option value="grade">직무선호도순</option>}<option value="recent">최근 추가순</option><option value="company">회사명순</option></select>
       <button type="button" className={`app-filter-toggle ${mobileFiltersOpen || activeFilterCount ? 'active' : ''}`} aria-expanded={mobileFiltersOpen} onClick={() => setMobileFiltersOpen((value) => !value)}><Icon name="sliders" size={16} />필터{activeFilterCount > 0 && <b>{activeFilterCount}</b>}</button>
     </div>
     {mobileFiltersOpen && <div className="app-filter-panel">
-      <label>직무선호도<select value={gradeFilter} onChange={(event) => setGradeFilter(event.target.value)}><option>전체</option>{CAREER_GRADES.map((grade) => <option key={grade}>{grade}</option>)}</select></label>
-      <label>우선순위<select value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}><option>전체</option>{['최우선', '적극 지원', '지원 검토', '후순위', '낮음'].map((label) => <option key={label}>{label}</option>)}</select></label>
+      {scoring && <label>직무선호도<select value={gradeFilter} onChange={(event) => setGradeFilter(event.target.value)}><option>전체</option>{CAREER_GRADES.map((grade) => <option key={grade}>{grade}</option>)}</select></label>}
+      {scoring && <label>우선순위<select value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}><option>전체</option>{['최우선', '적극 지원', '지원 검토', '후순위', '낮음'].map((label) => <option key={label}>{label}</option>)}</select></label>}
       <label className="inline-check"><input type="checkbox" checked={consideringOnly} onChange={(event) => setConsideringOnly(event.target.checked)} />고민 중인 공고만</label>
       {!['deadline', 'waiting'].includes(sortBy) && <label className="inline-check"><input type="checkbox" checked={pinFirst} onChange={(event) => setPinFirst(event.target.checked)} />고정한 지원 먼저</label>}
       {activeFilterCount > 0 && <button type="button" className="text-button" onClick={() => { setGradeFilter('전체'); setPriorityFilter('전체'); setConsideringOnly(false); }}>필터 초기화</button>}
@@ -408,7 +444,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
         const deadlineIsNext = Boolean(activeProcessStep && duplicatesJobDeadline(activeProcessStep, job));
         const stageGroup = normalizedStatus === '전형 진행' ? processStageGroup(application) : '';
         const documentSelect = isSubmitted(application) ? <span className="cell-doc"><select className={`document-result-chip doc-${documentResultClass(application.documentResult)}`} value={application.documentResult || ''} onChange={(event) => void mutate('서류 결과 기록', () => api.updateApplication(application.id, { documentResult: event.target.value as DocumentResult })).catch(() => undefined)} aria-label={`${job.company} 서류 결과`} title="서류 결과를 기록하면 서류 합격률에 반영돼요."><option value="">서류 대기</option><option value="합격">서류 합격</option><option value="불합격">서류 탈락</option></select></span> : null;
-        return <article className={`app-card priority-card-${priorityClass(breakdown.final)} ${closed ? 'is-closed' : ''} ${application.pinned ? 'is-pinned' : ''}`} key={application.id} role="button" tabIndex={0} onClick={(event) => { if (!(event.target as HTMLElement).closest('button, a, select, input, textarea, label')) setWorkspaceJobId(job.id); }} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setWorkspaceJobId(job.id); } }}>
+        return <article className={`app-card ${scoring ? 'priority-card-' + priorityClass(breakdown.final) : ''} ${closed ? 'is-closed' : ''} ${application.pinned ? 'is-pinned' : ''}`} key={application.id} role="button" tabIndex={0} onClick={(event) => { if (!(event.target as HTMLElement).closest('button, a, select, input, textarea, label')) setWorkspaceJobId(job.id); }} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setWorkspaceJobId(job.id); } }}>
           <div className="app-card-company">
             <div className="company-logo">{job.company[0]}</div>
             <div className="app-card-title">
@@ -418,10 +454,10 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
             </div>
           </div>
           <div className="app-card-badges">
-            <span className="priority-tooltip-wrap"><button type="button" className={`priority-score priority-${priorityClass(breakdown.final)}`} aria-describedby={`priority-${application.id}`}><b>{breakdown.final}</b><span>{priorityLabel}</span></button><span className="priority-tooltip" id={`priority-${application.id}`} role="tooltip"><strong>{breakdown.final}점 · {priorityLabel}{breakdown.deadline ? ` (지원 가치 ${breakdown.value} + 마감 ${breakdown.deadline})` : ''}</strong>{scoreTitle}</span></span>
+            {scoring && <span className="priority-tooltip-wrap"><button type="button" className={`priority-score priority-${priorityClass(breakdown.final)}`} aria-describedby={`priority-${application.id}`}><b>{breakdown.final}</b><span>{priorityLabel}</span></button><span className="priority-tooltip" id={`priority-${application.id}`} role="tooltip"><strong>{breakdown.final}점 · {priorityLabel}{breakdown.deadline ? ` (지원 가치 ${breakdown.value} + 마감 ${breakdown.deadline})` : ''}</strong>{scoreTitle}</span></span>}
             <div className="app-card-chips">
               <span className={`status status-${statusClass(application.status)}`}>{normalizedStatus}{stageGroup && !['기타', '단계 미등록'].includes(stageGroup) && <em> · {stageGroup}</em>}</span>
-              {!application.careerGrade && application.expectedGrade ? <span className="career-grade grade-none expected" title={`예상 직무선호도 ${application.expectedGrade} · 아직 직접 정하지 않음`}>{application.expectedGrade}?</span> : <span className={`career-grade grade-${application.careerGrade || 'none'}`} title="직무선호도">{application.careerGrade || '–'}</span>}
+              {scoring && (!application.careerGrade && application.expectedGrade ? <span className="career-grade grade-none expected" title={`예상 직무선호도 ${application.expectedGrade} · 아직 직접 정하지 않음`}>{application.expectedGrade}?</span> : <span className={`career-grade grade-${application.careerGrade || 'none'}`} title="직무선호도">{application.careerGrade || '–'}</span>)}
             </div>
           </div>
           {isRejected(application.status) ? <div className="app-card-reason"><small>불합격 사유</small><p>{application.rejectionReason || '아직 남긴 사유가 없습니다.'}</p><button className="text-button" onClick={() => openRejection(application.id)}>사유 수정</button></div> : <>
@@ -466,13 +502,13 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
         </div>}
       </div>
       <div className="application-options">
-        <label className="inline-check" title="마감일 없음 · 마감 우선순위 0점"><input type="checkbox" checked={alwaysOpen} onChange={(event) => setJobDraft({ ...jobDraft, alwaysOpen: event.target.checked })} /> 상시 채용</label>
+        <label className="inline-check" title="마감일 없음"><input type="checkbox" checked={alwaysOpen} onChange={(event) => setJobDraft({ ...jobDraft, alwaysOpen: event.target.checked })} /> 상시 채용</label>
         <label className="inline-check" title="아직 지원할지 결정하지 않은 공고로 표시합니다."><input type="checkbox" name="considering" defaultChecked={Boolean(editing?.considering)} /> 지원 여부 고민 중</label>
       </div>
       <label>근무지역<input name="location" value={location} onChange={(event) => setJobDraft({ ...jobDraft, location: event.target.value })} placeholder="예: 서울 강남구 · 주 2회 재택" />
         {!location.trim() && retainedValue(matchedJob?.location)}
       </label>
-      <PriorityEditor collapsible value={priorityInput} onChange={setPriorityInput} job={{ deadline, alwaysOpen }} status={editStatus} profile={workspace.profile} description={jobDraft.description || matchedJob?.description} />
+      {scoring && <PriorityEditor collapsible value={priorityInput} onChange={setPriorityInput} job={{ deadline, alwaysOpen }} status={editStatus} profile={workspace.profile} description={jobDraft.description || matchedJob?.description} />}
       <details className="application-section">
         <summary>상세 전형<small>
           {appliedAt ? '접수일 입력됨' : '접수일 미정'} · {completedCount}/{processSteps.length}단계 완료
@@ -516,7 +552,7 @@ export function ApplicationsPage({ workspace, navigate, mutate }: { workspace: W
             </div>}
           </div>;
         })}</div>
-        <div className="pstep-add"><span>단계 추가</span>{nextProcesses.filter((process) => process !== '없음' && !processSteps.some((step) => step.name.trim() === process)).map((process) => <button type="button" key={process} onClick={() => addProcessStep(process)}>+ {process}</button>)}<button type="button" className="custom" onClick={() => addProcessStep()}>+ 직접 입력</button></div>
+        <div className="pstep-add"><span>단계 추가</span>{stageChoices.filter((process) => process !== '없음' && !processSteps.some((step) => step.name.trim() === process)).map((process) => <button type="button" key={process} onClick={() => addProcessStep(process)}>+ {process}</button>)}<button type="button" className="custom" onClick={() => addProcessStep()}>+ 직접 입력</button></div>
       </details>
       <details className="application-section">
         <summary>참고 링크와 메모<small>{[(url.trim() || retainedUrl) && '공고', (notionUrl.trim() || retainedNotionUrl) && '노션', memo && '메모'].filter(Boolean).join(' · ') || '미입력'}</small></summary>

@@ -3,7 +3,7 @@ import { api } from '../api';
 import type { Mutation } from '../hooks/useFolio';
 import { Modal } from './Modal';
 
-export type ImportKind = 'career' | 'applications' | 'company-analysis' | 'interviews' | 'documents' | 'tasks';
+export type ImportKind = 'career' | 'applications' | 'company-analysis' | 'interviews';
 export type ChatImport = { format: 'folio-chat-import'; version: 1; kind: Exclude<ImportKind, 'career'>; data: Record<string, unknown[]> };
 export type CareerImport = Record<string, unknown> & { format: 'folio-career-import'; version: 1 };
 
@@ -19,8 +19,6 @@ export const importPrompts: Record<ImportKind, { label: string; description: str
   applications: { label: '기업·지원 관리', description: '관심 기업, 채용 공고와 지원 단계', prompt: `지금까지 이 대화에서 언급한 기업, 채용 공고와 나의 지원 현황을 Folio용으로 정리해 줘. 공고와 실제 지원 여부를 구분해.\n\n${sharedRules}\n\n{"format":"folio-chat-import","version":1,"kind":"applications","data":{"jobs":[{"company":"","role":"","deadline":"","url":"","description":"","skills":[]}],"applications":[{"company":"","role":"","status":"관심|지원 준비|전형 진행|결과 대기|불합격","next":"","memo":""}]}}` },
   'company-analysis': { label: '기업·직무 분석', description: '사업, 제품, 문화, 직무 요구사항과 내 적합성', prompt: `지금까지 이 대화에서 조사하거나 분석한 기업과 직무 정보를 Folio용으로 정리해 줘. 기업에 대한 객관적 정보와 나의 적합성 판단을 구분하고, 확인 가능한 출처 URL을 보존해.\n\n${sharedRules}\n- fitEvidence에는 이 대화에서 확인된 내 실제 경험만 넣는다.\n- gaps에는 부족하거나 추가 확인이 필요한 역량만 넣는다.\n\n{"format":"folio-chat-import","version":1,"kind":"company-analysis","data":{"analyses":[{"company":"","role":"","overview":"","products":[],"industry":"","culture":[],"recentTopics":[],"roleResponsibilities":[],"requirements":[],"preferred":[],"fitEvidence":[],"gaps":[],"interviewTopics":[],"sources":[{"title":"","url":""}]}]}}` },
   interviews: { label: '면접', description: '면접 일정, 유형, 준비 내용과 메모', prompt: `지금까지 이 대화에서 언급한 면접 일정과 준비 정보를 Folio용으로 정리해 줘. 예정된 면접과 이미 진행한 면접을 모두 포함해.\n\n${sharedRules}\n\n{"format":"folio-chat-import","version":1,"kind":"interviews","data":{"interviews":[{"company":"","role":"","date":"YYYY-MM-DD 또는 YYYY-MM-DDTHH:mm","type":"기술|인성|과제|기타","memo":"","prepared":0}]}}` },
-  documents: { label: '지원 문서', description: '자기소개서, 지원 동기와 작성 중인 문서', prompt: `지금까지 이 대화에서 함께 작성한 자기소개서, 지원 동기, 경력기술서 등 지원 문서를 Folio용으로 정리해 줘. 초안도 원문을 보존해.\n\n${sharedRules}\n\n{"format":"folio-chat-import","version":1,"kind":"documents","data":{"documents":[{"title":"","company":"","role":"","content":"","warnings":[]}]}}` },
-  tasks: { label: '할 일·일정', description: '지원 준비 작업과 마감 일정', prompt: `지금까지 이 대화에서 정한 취업 준비 할 일과 마감 일정을 Folio용으로 정리해 줘. 이미 끝낸 일도 done으로 구분해.\n\n${sharedRules}\n\n{"format":"folio-chat-import","version":1,"kind":"tasks","data":{"tasks":[{"text":"","date":"YYYY-MM-DD","done":false}]}}` }
 };
 
 export function parseImport(text: string, selected: ImportKind): CareerImport | ChatImport {

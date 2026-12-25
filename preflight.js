@@ -22,12 +22,11 @@ const errors=[],warnings=[],checks=[];
 const mark=(label,ok,detail='')=>checks.push({label,ok,detail});
 const has=name=>typeof env[name]==='string'&&env[name].trim().length>0;
 
-const nodeMajor=Number(process.versions.node.split('.')[0]);
-mark('Node.js 18 이상',nodeMajor>=18,process.version);
-if(nodeMajor<18)errors.push('Node.js 18 이상이 필요합니다.');
-
-mark('.env 파일',fileExists,fileExists?'발견':'없음');
-if(!fileExists)errors.push('.env.example을 복사해 .env를 만드세요.');
+const [major,minor]=process.versions.node.split('.').map(Number);
+const supported=major>22 || (major===22 && minor>=12);
+mark('Node.js 22.12 이상',supported,process.version);
+if(!supported)errors.push('Node.js 22.12 이상이 필요합니다.');
+mark('.env (선택)',true,fileExists?'발견':'프로세스 환경 또는 기본값 사용');
 
 const ignored=fs.existsSync(path.join(ROOT,'.gitignore'))&&fs.readFileSync(path.join(ROOT,'.gitignore'),'utf8').split(/\r?\n/).some(line=>line.trim()==='.env');
 mark('.env Git 제외',ignored,ignored?'안전':'규칙 없음');
@@ -39,14 +38,8 @@ for(const name of ['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REDIRECT_UR
   else if(!production&&!has(name))warnings.push(`${name} 미설정: 개발용 로그인으로 동작합니다.`);
 }
 
-const aiProvider=(env.AI_PROVIDER||'openai').toLowerCase();
-const aiKey=aiProvider==='gemini'?'GEMINI_API_KEY':'OPENAI_API_KEY';
-mark('AI 공급자',true,aiProvider);
-mark(aiKey,has(aiKey),has(aiKey)?'설정됨':'미설정');
-if(production&&!has(aiKey))errors.push(`${aiKey}를 설정하세요.`);
-else if(!production&&!has(aiKey))warnings.push(`${aiKey} 미설정: 텍스트 보존 대체 경로로 동작합니다.`);
-
 if(production){
+  if(!has('FOLIO_ALLOWED_EMAILS'))warnings.push('허용 계정 목록이 없어 인증된 모든 Google 계정이 로그인할 수 있습니다.');
   if(env.NODE_ENV!=='production')errors.push('NODE_ENV를 production으로 설정하세요.');
   for(const name of ['APP_ORIGIN','GOOGLE_REDIRECT_URI']){
     try{const value=new URL(env[name]);mark(`${name} HTTPS`,value.protocol==='https:',value.origin);if(value.protocol!=='https:')errors.push(`${name}은 HTTPS 주소여야 합니다.`)}

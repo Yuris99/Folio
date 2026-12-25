@@ -7,7 +7,7 @@ const examples = [
   { prompt: 'recommend_jobs', title: '추천 공고 찾기', say: '내 경력이랑 거절 이유 보고 서울 백엔드 공고 10개 찾아서 Folio 추천에 넣어 줘' },
   { prompt: 'check_watch_companies', title: '관심 기업 새 공고', say: 'Folio 관심 기업들 채용 페이지 확인해서 새 공고 있으면 추천에 넣어 줘' },
   { prompt: 'update_progress', title: '전형 진행 기록', say: '카카오 서류 붙었어. 1차 면접은 다음 주 화요일 오후 2시야' },
-  { prompt: 'draft_cover_letter', title: '자기소개서 초안', say: '네이버 지원 자소서 초안 써서 Folio에 저장해 줘. 문항은 지원 동기 700자' },
+  { prompt: 'draft_cover_letter', title: '자기소개서 초안', say: '네이버 지원 자소서 초안을 대화로 보여 줘. 문항은 지원 동기 700자' },
   { prompt: 'prepare_interview', title: '면접 준비', say: '가장 가까운 면접 예상 질문이랑 답변 근거 정리해 줘' },
   { prompt: 'weekly_review', title: '주간 점검', say: '내 Folio 점검하고 이번 주 할 일 정리해 줘' }
 ];
@@ -27,7 +27,7 @@ export function AiConnectPanel() {
   const guides = [
     { id: 'claude', label: 'Claude Code', hint: '터미널에서 한 번 실행하면 모든 프로젝트에서 씁니다.', text: `claude mcp add --transport http --scope user folio ${url} --header "Authorization: Bearer ${key}"` },
     { id: 'codex', label: 'Codex', hint: '키를 환경 변수 FOLIO_MCP_KEY에 넣고(Windows: setx FOLIO_MCP_KEY "키"), 아래를 ~/.codex/config.toml에 붙입니다.', text: `[mcp_servers.folio]\nurl = "${url}"\nbearer_token_env_var = "FOLIO_MCP_KEY"` },
-    { id: 'other', label: '다른 AI', hint: 'MCP를 지원하는 프로그램이면 이 값으로 연결합니다. 같은 키로 /api/v1 REST API도 쓸 수 있습니다.', text: `주소: ${url}\n방식: Streamable HTTP\n헤더: Authorization: Bearer ${key}` }
+    { id: 'other', label: '다른 AI', hint: 'MCP를 지원하는 프로그램이면 이 값으로 연결합니다. 키는 이 MCP 주소에서만 사용합니다.', text: `주소: ${url}\n방식: Streamable HTTP\n헤더: Authorization: Bearer ${key}` }
   ];
 
   async function copy(id: string, text: string) {
@@ -47,7 +47,7 @@ export function AiConnectPanel() {
   }
 
   return <section className="import-large-card ai-connect">
-    <div className="import-page-step"><span>AI</span><div><h2>AI 에이전트 연결 (Folio MCP)</h2><p>Claude Code·Codex 같은 AI가 Folio를 직접 읽고 추천 공고, 지원 기록, 할 일, 면접, 문서를 넣거나 고칩니다. 삭제와 계정 설정은 AI가 할 수 없습니다.</p></div></div>
+    <div className="import-page-step"><span>AI</span><div><h2>AI 에이전트 연결 (Folio MCP)</h2><p>Claude Code·Codex 같은 AI가 기존 메모·문서를 포함한 기록을 읽고 추천 공고·관심 기업·공고·지원·면접을 저장하거나 경력 검토 항목을 제안할 수 있습니다. 삭제와 계정 설정은 AI가 할 수 없습니다.</p></div></div>
     <div className="ai-connect-create">
       <label>키 이름<input value={name} maxLength={60} onChange={event => setName(event.target.value)} placeholder="예: Claude Code" /></label>
       <button className="button primary" disabled={busy || !name.trim()} onClick={() => void create()}>새 키 만들기</button>

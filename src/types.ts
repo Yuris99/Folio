@@ -1,4 +1,4 @@
-export type View = 'home' | 'applications' | 'documents' | 'vault' | 'calendar' | 'career' | 'imports' | 'consultations' | 'jobs' | 'recommendations' | 'watch' | 'interviews' | 'stats';
+export type View = 'settings' | 'home' | 'applications' | 'calendar' | 'career' | 'imports' | 'jobs' | 'recommendations' | 'interviews' | 'stats';
 
 export interface User {
   id: string;
@@ -288,7 +288,6 @@ export interface CareerSource {
   attachmentId?: string;
   rawText?: string;
   status: CareerSourceStatus;
-  extractedAt?: string;
   createdAt?: string;
 }
 
@@ -308,7 +307,13 @@ export interface CareerFact {
   updatedAt?: string;
 }
 
+export interface FormPreferences {
+  scoring: 'off' | 'junior';
+  stages: 'simple' | 'korean';
+}
+
 export interface Workspace {
+  preferences: FormPreferences;
   profile: Profile;
   stories: CareerStory[];
   jobs: Job[];
@@ -463,9 +468,9 @@ export interface ApplicationPayload {
   considering?: boolean;
   pinned?: boolean;
   priority?: '높음' | '보통' | '낮음';
-  careerGrade?: CareerGrade;
+  careerGrade?: CareerGrade | '';
   // 추천한 쪽(봇·AI)이 본 예상 직무선호도. careerGrade를 정하기 전까지 점수 계산에 씁니다.
-  expectedGrade?: CareerGrade;
+  expectedGrade?: CareerGrade | '';
   // 우선순위 5단계 입력 (1~5, 비우면 보통으로 계산)
   careerLevel?: number;
   compensationLevel?: number;

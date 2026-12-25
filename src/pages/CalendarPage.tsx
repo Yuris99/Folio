@@ -20,7 +20,7 @@ const connectResults: Record<string, SyncNotice> = {
 export function CalendarPage({ workspace: fullWorkspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
   const workspace = useMemo(() => scheduleWorkspace(fullWorkspace), [fullWorkspace]);
   const [cursor, setCursor] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-  const [googleStatus, setGoogleStatus] = useState<{ connected: boolean; lastSyncedAt: string } | null>(null);
+  const [googleStatus, setGoogleStatus] = useState<{ connected: boolean; lastSyncedAt: string; configured?: boolean } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [notice, setNotice] = useState<SyncNotice | null>(null);
   const [selectedDate, setSelectedDate] = useState('');
@@ -76,8 +76,8 @@ export function CalendarPage({ workspace: fullWorkspace, navigate, mutate }: { w
   async function disconnectCalendar() { if (!window.confirm('Google Calendar 연결을 해제할까요? 이미 생성된 일정은 Google Calendar에 남습니다.')) return; await api.disconnectGoogleCalendar(); setGoogleStatus({ connected: false, lastSyncedAt: '' }); setNotice(null); }
   return <>
     <PageHead kicker="SCHEDULE" title="통합 일정" description="공고 마감, 채용 단계와 면접 일정을 한곳에서 확인합니다." actions={<div className="gcal-bar">
-      <span className={`gcal-status ${googleStatus?.connected ? 'on' : ''}`}><i />{googleStatus === null ? '확인 중' : googleStatus.connected ? <span>Google Calendar 연결됨<small>{googleStatus.lastSyncedAt ? `${dateLabel(googleStatus.lastSyncedAt)} 동기화` : '아직 동기화 전'}</small></span> : 'Google Calendar 미연결'}</span>
-      {googleStatus?.connected ? <><button className="button ghost small" onClick={() => void disconnectCalendar()}>연결 해제</button><button className="button primary small" disabled={syncing} onClick={() => void syncCalendar()}>{syncing ? '동기화 중…' : '지금 동기화'}</button></> : <button className="button primary small" disabled={googleStatus === null} onClick={api.connectGoogleCalendar}>연결하기</button>}
+      <span className={`gcal-status ${googleStatus?.connected ? 'on' : ''}`}><i />{googleStatus === null ? '확인 중' : googleStatus.connected ? <span>Google Calendar 연결됨<small>{googleStatus.lastSyncedAt ? `${dateLabel(googleStatus.lastSyncedAt)} 동기화` : '아직 동기화 전'}</small></span> : googleStatus.configured === false ? 'Google Calendar 미설정' : 'Google Calendar 미연결'}</span>
+      {googleStatus?.connected ? <><button className="button ghost small" onClick={() => void disconnectCalendar()}>연결 해제</button><button className="button primary small" disabled={syncing} onClick={() => void syncCalendar()}>{syncing ? '동기화 중…' : '지금 동기화'}</button></> : <button className="button primary small" disabled={!googleStatus || googleStatus.configured === false} onClick={api.connectGoogleCalendar}>연결하기</button>}
     </div>} />
     {notice && <div className={`notice notice-${notice.tone}`} role="status"><div><strong>{notice.title}</strong><small>{notice.detail}</small></div><button className="notice-close" aria-label="알림 닫기" onClick={() => setNotice(null)}>×</button></div>}
     <div className="calendar-filters"><label><span>⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="회사·직무 검색" /></label><div>{(['all', 'deadline', 'process', 'interview'] as const).map((type) => <button className={eventFilter === type ? 'active' : ''} onClick={() => setEventFilter(type)} key={type}>{type === 'all' ? '전체' : eventLabels[type]}</button>)}</div></div>

@@ -7,3 +7,8 @@ dist/
 .env.*
 !.env.example
 .DS_Store
+nas-data/
+frontend-env/
+*.bak
+*.db
+folio-export-*.json

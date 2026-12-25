@@ -5,10 +5,10 @@ const os = require('os');
 const path = require('path');
 
 const port = 4187;
-const base = `http://localhost:${port}`;
+const base = `http://127.0.0.1:${port}`;
 const testDataDir = fs.mkdtempSync(path.join(os.tmpdir(),'folio-test-'));
 const testRelease = '0123456789abcdef0123456789abcdef01234567';
-const server = spawn(process.execPath, ['server.js'], { cwd:__dirname, env:{...process.env,PORT:String(port),NODE_ENV:'development',FOLIO_DATA_DIR:testDataDir,FOLIO_RELEASE:testRelease,GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:'',AI_PROVIDER:'openai',GEMINI_API_KEY:'',OPENAI_API_KEY:''}, stdio:['ignore','pipe','pipe'] });
+const server = spawn(process.execPath, ['server.js'], { cwd:__dirname, env:{...process.env,FOLIO_TEST:'1',APP_ORIGIN:base,PORT:String(port),NODE_ENV:'development',FOLIO_DATA_DIR:testDataDir,FOLIO_RELEASE:testRelease,GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:''}, stdio:['ignore','pipe','pipe'] });
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function stopServer(){
@@ -52,28 +52,26 @@ async function checkApplicationReads(callTool, cookie, userId) {
     const after = stored(id);
     assert.deepEqual(summary(after), summary(before), label + ' 상세 조회 뒤 저장값');
     assert.deepEqual(summary(detail), [name, expected ? name : before.next, date], label + ' 상세');
-    // Only the existing automatic completion may change a step on first read.
+    // Compute past steps for display only.
     const steps = before.processSteps.map((step, i) => {
       if (step.date !== past || step.dateTbd || ['완료', '취소'].includes(step.status)) return step;
-      const updatedAt = after.processSteps[i].updatedAt;
-      assert.ok(updatedAt, label);
-      return { ...step, status: '완료', updatedAt };
+      return { ...step, status: '완료' };
     });
-    assert.deepEqual(after, { ...before, processSteps: steps }, label + ' 자동 완료');
+    assert.deepEqual(after, before, label + ' 조회는 단계를 변경하지 않음');
     assert.deepEqual(detail.processSteps, steps, label);
-    batch.push({ label, id, after, name: name || before.next || '', date });
+    batch.push({ label, id, after, steps, name: name || before.next || '', date });
   }
   async function verifyBatch() {
     const list = (await callTool('folio_list', { section: 'applications' })).structuredContent.items;
     const active = (await callTool('folio_overview')).structuredContent.activeApplications;
     const bootstrap = (await json('/api/v1/bootstrap', {}, cookie)).data.data;
-    for (const { label, id, after, name, date } of batch) {
+    for (const { label, id, after, steps, name, date } of batch) {
       for (const rows of [list, active]) {
         const row = rows.find(item => item.id === id);
         if (rows === active && after.status === '불합격') assert.equal(row, undefined, label);
         else assert.deepEqual([row.nextProcess, row.nextDate], [name, date], label + ' 목록·현황');
       }
-      assert.deepEqual(bootstrap.applications.find(item => item.id === id), after, label + ' 화면 조회');
+      assert.deepEqual(bootstrap.applications.find(item => item.id === id), { ...after, processSteps: steps }, label + ' 화면 조회');
       assert.deepEqual(stored(id), after, label + ' 다시 조회한 뒤 저장값');
       checked++;
     }
@@ -92,24 +90,27 @@ async function checkApplicationReads(callTool, cookie, userId) {
     ['불합격 자유 문구', '불합격', '미제출로 종료', '', [document]],
     ['진행 자유 문구', '전형 진행', '처우협의 (확인 필요)', future, [document]],
     ['배열 밖 면접', '전형 진행', interview.name, future, [document]],
+    ['날짜 없는 재면접', '전형 진행', '1차 면접', '', [{ ...done, name: '1차 면접' }, task], [task.name, '']],
     ['동명 미정', '전형 진행', '면접', future, [sameName, { ...pending, name: '면접' }]],
-    ['동명 예정', '전형 진행', '면접', future, [sameName, task, { ...interview, name: '면접' }]],
+    ['동명 예정', '전형 진행', '면접', future, [sameName, task, { ...interview, name: '면접' }], [task.name, '']],
     ['상시', '전형 진행', document.name, past, [document]],
     ['자동 완료', '전형 진행', document.name, past, [document, interview], [interview.name, future]],
     ['새로 불합격 처리', '불합격', interview.name, future,
       [{ ...interview, status: '완료', result: '불합격' }, { ...pending, name: '2차 면접' }]],
     ['동명 진행 중', '전형 진행', '면접', past, [sameName, task, { ...pending, name: '면접', status: '진행 중' }]],
-    ['동명 예정 날짜 일치', '전형 진행', '면접', '', [sameName, task, { ...pending, name: '면접' }]],
-    ['완료 아닌 취소', '전형 진행', cancelled.name, future, [cancelled, task]],
+    ['동명 예정 날짜 일치', '전형 진행', '면접', '', [sameName, task, { ...pending, name: '면접' }], [task.name, '']],
+    ['완료 아닌 취소', '전형 진행', cancelled.name, future, [cancelled, task], [task.name, '']],
     ['취소만 남음', '전형 진행', done.name, past, [done, cancelled]],
     ['취소 건너뛰기', '전형 진행', done.name, '', [done, cancelled, task], [task.name, '']],
     ['진행 중 우선', '전형 진행', done.name, past, [done, interview, { ...task, date: past, status: '진행 중' }], [task.name, '']],
     ['옛 기록', '전형 진행', done.name, past, []],
-    ['정확한 이름만', '전형 진행', done.name + ' ', past, [done, interview]],
-    ['날짜만 일치', '전형 진행', '', past, [done, interview]],
+    ['정확한 이름만', '전형 진행', done.name + ' ', past, [done, interview], [interview.name, future]],
+    ['날짜만 일치', '전형 진행', '', past, [done, interview], [interview.name, future]],
     ['종료 뒤 비어 있음', '불합격', '', '', [document, interview]],
-    ...['포기', '마감', '합격', '결과 대기', '처우 협의', '미등록 상태'].map(status =>
+    ...['포기', '마감', '합격'].map(status =>
       [status + ' 뒤 예정', status, done.name, past, [done, interview]]),
+    ...['결과 대기', '처우 협의', '미등록 상태'].map(status =>
+      [status + ' 뒤 예정', status, done.name, past, [done, interview], [interview.name, future]]),
     ...['관심', '지원 준비', '작성 중', '서류 준비', '지원 완료', '서류 통과', '면접'].map(status =>
       [status + ' 뒤 예정', status, done.name, past, [done, interview], [interview.name, future]])
   ];
@@ -124,7 +125,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
   // Writes return what was saved, even when the following read shows a different upcoming step.
   for (const [company, nextProcess, nextDate, processSteps, expected] of [
     ['면접 직접 입력', interview.name, future, [document]],
-    ['재면접', interview.name, future, [{ ...done, name: interview.name }, task]],
+    ['재면접', interview.name, future, [{ ...done, name: interview.name }, task], [task.name, '']],
     ['저장 직후 자동 완료', document.name, past, [document, interview], [interview.name, future]]
   ]) {
     const saved = (await callTool('folio_save_application', { company, role: '기획', status: '전형 진행',
@@ -156,6 +157,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     await ready();
     const health=await json('/api/v1/health');
     assert.equal(health.response.status,200);
+    assert.deepEqual(Object.keys(health.data.data).sort(),['demo','googleConfigured','release','status']);
     assert.equal(health.data.data.status,'ok');
     assert.equal(health.data.data.release,testRelease);
     assert.equal(health.response.headers.get('x-content-type-options'),'nosniff');
@@ -171,6 +173,10 @@ async function checkApplicationReads(callTool, cookie, userId) {
     const login=await fetch(`${base}/api/v1/auth/google?returnTo=${encodeURIComponent(base+'/')}`,{redirect:'manual'});
     assert.equal(login.status,302);
     const cookie=login.headers.get('set-cookie').split(';')[0];
+    assert.deepEqual((await json('/api/v1/bootstrap',{},cookie)).data.data.preferences,{scoring:'off',stages:'simple'});
+    assert.equal((await json('/api/v1/preferences',{method:'PUT',body:'{}'},cookie)).response.status,400);
+    const preferences={scoring:'junior',stages:'korean'};
+    assert.deepEqual((await json('/api/v1/preferences',{method:'PUT',body:JSON.stringify(preferences)},cookie)).data.data,preferences);
     assert.ok(cookie.startsWith('folio_session='));
 
     const session=await json('/api/v1/auth/session',{},cookie);
@@ -265,13 +271,18 @@ async function checkApplicationReads(callTool, cookie, userId) {
 
     const careerSource=await json('/api/v1/career-sources',{method:'POST',body:JSON.stringify({name:'텍스트 이력서',type:'resume',rawText:'테스트 회사에서 React 제품 개발과 성능 개선을 담당했습니다.'})},cookie);
     assert.equal(careerSource.response.status,201);
-    const extracted=await json(`/api/v1/career-sources/${careerSource.data.data.id}/extract`,{method:'POST'},cookie);
-    assert.equal(extracted.response.status,200);
-    assert.equal(extracted.data.data.facts.length,1);
-    assert.equal(extracted.data.data.facts[0].status,'review');
-    const careerFactId=extracted.data.data.facts[0].id;
+    const sourceId=careerSource.data.data.id;
+    const stored=(await json('/api/v1/bootstrap',{},cookie)).data.data;
+    assert.deepEqual(stored.careerFacts,[]);
+    assert.equal(stored.careerSources[0].rawText,'테스트 회사에서 React 제품 개발과 성능 개선을 담당했습니다.');
+    assert.equal((await json(`/api/v1/career-sources/${sourceId}/extract`,{method:'POST'},cookie)).response.status,404);
+    const draft=await json('/api/v1/career-facts',{method:'POST',body:JSON.stringify({title:'제품 개발',sourceIds:[sourceId]})},cookie);
+    assert.equal(draft.data.data.status,'review');
+    const careerFactId=draft.data.data.id;
     const verifiedFact=await json(`/api/v1/career-facts/${careerFactId}`,{method:'PATCH',body:JSON.stringify({status:'verified',title:'React 제품 개발'})},cookie);
     assert.equal(verifiedFact.data.data.status,'verified');
+    assert.equal(verifiedFact.data.data.title,'React 제품 개발');
+    assert.deepEqual(verifiedFact.data.data.sourceIds,[sourceId]);
     const manualFact=await json('/api/v1/career-facts',{method:'POST',body:JSON.stringify({category:'project',title:'Folio',organization:'개인 프로젝트',period:'2026',description:'커리어 데이터 관리',achievements:'LLM용 데이터 정리',skills:['React'],sourceIds:[],status:'verified',sensitive:false})},cookie);
     assert.equal(manualFact.response.status,201);
     assert.equal(manualFact.data.data.title,'Folio');
@@ -310,10 +321,12 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(rejectionReload.rejectionReason,rejected.data.data.rejectionReason);
     await json('/api/v1/applications/'+applicationId,{method:'PATCH',body:JSON.stringify({status:completedApplication.status})},cookie);
 
-    const task=await json('/api/v1/tasks',{method:'POST',body:JSON.stringify({text:'테스트 할 일',date:'오늘',done:false})},cookie);
-    const taskUpdated=await json(`/api/v1/tasks/${task.data.data.id}`,{method:'PATCH',body:JSON.stringify({done:true})},cookie);
-    assert.equal(taskUpdated.data.data.done,true);
 
+    assert.equal((await json('/api/v1/vault-notes',{method:'POST',body:'{}'},cookie)).response.status,404);
+    assert.equal((await json('/api/v1/consultations',{method:'POST',body:'{}'},cookie)).response.status,404);
+    assert.equal((await json('/api/v1/documents',{method:'POST',body:'{}'},cookie)).response.status,404);
+    assert.equal((await json('/api/v1/ai/documents/generate',{method:'POST',body:'{}'},cookie)).response.status,404);
+    assert.equal((await json('/api/v1/tasks',{method:'POST',body:'{}'},cookie)).response.status,404);
     const interview=await json('/api/v1/interviews',{method:'POST',body:JSON.stringify({company:'테스트 회사',role:'개발자',date:'2026-09-03',type:'기술 면접',memo:'온라인'})},cookie);
     assert.equal(interview.response.status,201);
     const interviewUpdated=await json(`/api/v1/interviews/${interview.data.data.id}`,{method:'PATCH',body:JSON.stringify({memo:'본사 방문'})},cookie);
@@ -323,16 +336,9 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(job.data.data.alwaysOpen,true);
     assert.equal(job.data.data.deadline,'');
     const analysis=await json('/api/v1/ai/jobs/analyze',{method:'POST',body:JSON.stringify({description:'React와 TypeScript 협업 경험'})},cookie);
-    assert.deepEqual(analysis.data.data.skills,['React','TypeScript','협업']);
+    assert.equal(analysis.response.status,404);
 
-    const document=await json('/api/v1/ai/documents/generate',{method:'POST',body:JSON.stringify({jobId:job.data.data.id,careerStoryIds:[]})},cookie);
-    assert.equal(document.response.status,201);
-    assert.ok(document.data.data.content.length>20);
 
-    const vaultNote=await json('/api/v1/vault-notes',{method:'POST',body:JSON.stringify({title:'범용 프롬프트',content:'초안'})},cookie);
-    assert.equal(vaultNote.response.status,201);
-    const vaultNoteUpdated=await json(`/api/v1/vault-notes/${vaultNote.data.data.id}`,{method:'PUT',body:JSON.stringify({title:'범용 프롬프트',content:'수정한 프롬프트'})},cookie);
-    assert.equal(vaultNoteUpdated.data.data.content,'수정한 프롬프트');
 
     const invalidFile=await json('/api/v1/files',{method:'POST',body:JSON.stringify({name:'fake.pdf',type:'application/pdf',data:`data:application/pdf;base64,${Buffer.from('not-a-pdf').toString('base64')}`})},cookie);
     assert.equal(invalidFile.response.status,415);
@@ -348,7 +354,6 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(exported.data.data.format,'folio-export');
     assert.equal(exported.data.data.version,1);
     assert.equal(exported.data.data.workspace.attachments[0].name,'resume.pdf');
-    assert.equal(exported.data.data.workspace.vaultNotes[0].title,'범용 프롬프트');
     assert.equal('storageName' in exported.data.data.workspace.attachments[0],false);
     assert.match(exported.response.headers.get('content-disposition'),/attachment/);
 
@@ -371,7 +376,10 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.ok(archivedWorkspace.jobs.some(item=>item.id===linkedJob.id));
     const archivedApplication=archivedWorkspace.archivedApplications.find(item=>item.id===applicationId);
     assert.equal(archivedApplication.status,completedApplication.status);
-    assert.deepEqual(archivedApplication.processSteps,completedApplication.processSteps);
+    assert.deepEqual(archivedApplication.processSteps,[
+      {id:'past-step',name:'지난 전형',date:'2020-01-01T09:00',status:'예정'},
+      {id:'unknown-step',name:'일정 미정 전형',date:'',dateTbd:true,status:'예정'}
+    ]);
     assert.equal(archivedApplication.applicationFitScore,25);
     assert.equal((await json('/api/v1/account/export',{},cookie)).data.data.workspace.archivedApplications[0].id,applicationId);
     const restoreUrl='/api/v1/applications/'+applicationId+'/restore';
@@ -379,7 +387,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(restored.response.status,200);
     assert.equal(restored.data.data.id,applicationId);
     assert.equal(restored.data.data.rejectionReason,'직무 경험 부족 — 다음 지원 전 보완');
-    assert.deepEqual(restored.data.data.processSteps,completedApplication.processSteps);
+    assert.deepEqual(restored.data.data.processSteps,archivedApplication.processSteps);
     const restoredWorkspace=(await json('/api/v1/bootstrap',{},cookie)).data.data;
     assert.ok(restoredWorkspace.applications.some(item=>item.id===applicationId));
     assert.equal(restoredWorkspace.archivedApplications.length,0);
@@ -392,8 +400,6 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.ok(conflictWorkspace.applications.some(item=>item.id===replacement.data.data.id));
     const interviewRemoved=await json(`/api/v1/interviews/${interview.data.data.id}`,{method:'DELETE'},cookie);
     assert.equal(interviewRemoved.response.status,204);
-    const vaultNoteRemoved=await json(`/api/v1/vault-notes/${vaultNote.data.data.id}`,{method:'DELETE'},cookie);
-    assert.equal(vaultNoteRemoved.response.status,204);
 
     // AI keys and Folio MCP
     const noName=await json('/api/v1/ai-keys',{method:'POST',body:JSON.stringify({name:' '})},cookie);
@@ -407,8 +413,6 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(keyList.data.data.length,1);
     assert.equal('token' in keyList.data.data[0]||'hash' in keyList.data.data[0],false,'the key is shown only once');
     const bearer={Authorization:`Bearer ${aiKey}`};
-    const restWithKey=await json('/api/v1/tasks',{method:'POST',headers:bearer,body:JSON.stringify({text:'키로 만든 할 일',date:'',done:false})});
-    assert.equal(restWithKey.response.status,201);
     assert.equal((await json('/api/v1/bootstrap',{headers:{Authorization:'Bearer folio_wrong'}})).response.status,401);
     for(const [route,method] of [['/api/v1/ai-keys','GET'],['/api/v1/ai-keys','POST'],['/api/v1/account','DELETE'],['/api/v1/workspace/reset','POST'],['/api/v1/calendar/disconnect','POST']])
       assert.equal((await json(route,{method,headers:bearer,body:method==='GET'?undefined:'{}'})).response.status,403,`${method} ${route} is not for keys`);
@@ -422,12 +426,27 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal((await rpc({jsonrpc:'2.0',method:'notifications/initialized'})).response.status,202);
     const listed=await rpc({jsonrpc:'2.0',id:2,method:'tools/list'});
     const toolNames=listed.data.result.tools.map(item=>item.name);
-    assert.ok(toolNames.includes('folio_overview')&&toolNames.includes('folio_add_recommendations')&&toolNames.includes('folio_save_application'));
+    assert.deepEqual(toolNames.sort(),[
+      'folio_add_career_fact','folio_add_recommendations','folio_advance_application','folio_decide_recommendation',
+      'folio_get','folio_get_career','folio_guide','folio_list','folio_mark_watch_checked','folio_overview',
+      'folio_save_application','folio_save_interview','folio_save_job','folio_save_watch_company'
+    ]);
     assert.equal(toolNames.some(item=>/delete/.test(item)),false,'no delete tools');
+    assert.ok(!toolNames.includes('folio_save_vault_note'));
+    assert.ok(!toolNames.includes('folio_save_document'));
+    assert.ok(!toolNames.includes('folio_save_task'));
     const callTool=async(name,args={})=>(await rpc({jsonrpc:'2.0',id:name,method:'tools/call',params:{name,arguments:args}})).data.result;
     const overview=await callTool('folio_overview');
     assert.equal(overview.isError,undefined);
-    assert.ok(overview.structuredContent.openTasks.some(item=>item.text==='키로 만든 할 일'));
+    assert.deepEqual(overview.structuredContent.openTasks,[]);
+    for (const section of ['tasks','documents','consultations','vault_notes']) {
+      const result = await callTool('folio_list',{section});
+      assert.equal(result.isError,undefined);
+    }
+    for (const kind of ['documents','tasks']) {
+      const rejected = await json('/api/v1/chat-import',{method:'POST',body:JSON.stringify({format:'folio-chat-import',version:1,kind,data:{}})},cookie);
+      assert.equal(rejected.response.status,400);
+    }
     const added=await callTool('folio_add_recommendations',{by:'Claude Code',postings:[{title:'MCP 백엔드 개발자',url:'https://example.com/mcp-job',company:'엠씨피랩',deadline:'2099-12-31',recommendation:{reason:'Node.js 경험과 맞음',expectedGrade:'A',careerLevel:4}},{title:'잘못된 공고',url:'not-a-url'}]});
     assert.equal(added.structuredContent.added,1);
     assert.equal(added.structuredContent.failed,1);
@@ -509,12 +528,12 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.match((await callTool('folio_guide',{topic:'watch'})).structuredContent.guide,/folio_mark_watch_checked/);
     assert.equal((await json(`/api/v1/watch-companies/${watchedByMcp.structuredContent.id}`,{method:'DELETE'},cookie)).response.status,204);
     assert.equal((await json(`/api/v1/watch-companies/${watchedByMcp.structuredContent.id}`,{method:'DELETE'},cookie)).response.status,404);
-    const doc=await callTool('folio_save_document',{title:'엠씨피랩 자기소개서',content:'초안',jobId:decided.structuredContent.savedJobId});
-    assert.ok(doc.structuredContent.id);
     const fact=await callTool('folio_add_career_fact',{category:'project',title:'Folio MCP'});
     assert.equal(fact.structuredContent.status,'review');
     const career=await callTool('folio_get_career');
     assert.equal('phone' in career.structuredContent.profile,false,'contact details stay out by default');
+    assert.equal(career.structuredContent.waitingForReview,1);
+    assert.deepEqual(career.structuredContent.verifiedFacts.map(f=>f.title),['Folio','React 제품 개발']);
     const missing=await callTool('folio_get',{section:'tasks',id:'nope'});
     assert.equal(missing.isError,true);
     const unknown=await rpc({jsonrpc:'2.0',id:9,method:'tools/call',params:{name:'folio_delete_everything',arguments:{}}});
@@ -544,7 +563,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal(fs.existsSync(secondUploadDir),false);
     const deletedSession=await json('/api/v1/auth/session',{},secondCookie);
     assert.equal(deletedSession.response.status,401);
-    console.log('PASS health security auth privacy bootstrap profile career-vault universal-vault applications tasks interviews AI documents files export ai-keys mcp watch-companies reset logout account-delete');
+    console.log('PASS health security auth privacy bootstrap profile career-vault legacy-read applications interviews files export ai-keys mcp watch-companies reset logout account-delete');
   } finally {
     await stopServer();
     fs.rmSync(testDataDir,{recursive:true,force:true});
