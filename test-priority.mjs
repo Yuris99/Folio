@@ -136,9 +136,9 @@ const { readFileSync } = await import("node:fs");
 const { runInNewContext } = await import("node:vm");
 const serverSource = readFileSync(new URL("./server.js", import.meta.url), "utf8");
 const calendarCode = serverSource.slice(serverSource.indexOf("function completePastProcessSteps("), serverSource.indexOf("function assertDataDirectoryWritable(")) +
-  serverSource.slice(serverSource.indexOf("function calendarTime("), serverSource.indexOf("function extractResponseText("));
+  serverSource.slice(serverSource.indexOf("function calendarTime("), serverSource.indexOf("function calendarSyncFailure("));
 const requests = [];
-const context = { structuredClone, calendarAccessToken:async()=>"test-token", now:()=>"2099-01-01", saveDb:()=>{}, fetch:async(url, options)=>{requests.push({url,method:options.method}); return {ok:true,status:204};} };
+const context = { structuredClone, calendarAccessToken:async()=>"test-token", now:()=>"2099-01-01", saveUser:(user,changes)=>Object.assign(user,changes), fetch:async(url, options)=>{requests.push({url,method:options.method}); return {ok:true,status:204};} };
 runInNewContext(calendarCode, context);
 const built = context.folioCalendarEvents(scheduleFixture);
 assert(built.events.length === 1 && built.events[0].key === "interview:visible", "Google calendar excludes rejected deadline, process and interview");
@@ -147,6 +147,7 @@ const deadlineKeys = context.folioCalendarEvents(deadlineFixture).events.map((it
 assert(JSON.stringify(deadlineKeys) === JSON.stringify(["job:k","process:b:int","process:b:moved"]), "document deadline step is not duplicated when it matches the job deadline");
 const user = {workspace:{...scheduleFixture,interviews:[scheduleFixture.interviews[0]]},googleCalendar:{eventIds:{"job:j":"deadline-event","process:a:step":"process-event","interview:hidden":"interview-event"}}};
 const synced = await context.syncGoogleCalendar(user);
+assert(Object.keys(user.googleCalendar.eventIds).length === 0 && user.googleCalendar.lastSyncedAt === synced.lastSyncedAt, "calendar save reflects removed entries");
 assert(synced.removed === 3 && synced.total === 0, "previously synced rejected events removed");
 assert(requests.length === 3 && requests.every(item=>item.method === "DELETE"), "no rejected events recreated");
 console.log("PASS rejection filtering and Google Calendar cleanup");

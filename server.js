@@ -35,6 +35,7 @@ const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || '';
 const DEV_AUTH_BYPASS = !IS_PROD && process.env.FOLIO_DEV_AUTH_BYPASS === 'true';
 const MAX_UPLOAD_BYTES = 100_000_000;
 const MAX_REQUEST_BYTES = 140_000_000;
+const MAX_JSON_DEPTH = 64;
 const types = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.md':'text/markdown; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.bmp':'image/bmp', '.ico':'image/x-icon', '.woff':'font/woff', '.woff2':'font/woff2' };
 const oauthStates = new Map();
 const emailKey = value => String(value || '').trim().toLowerCase();
@@ -164,16 +165,27 @@ function loadDb() {
 assertDataDirectoryWritable();
 let db = loadDb();
 function pruneExpiredSessions() {
-  const current=Date.now();let changed=false;
-  for(const [id,session] of Object.entries(db.sessions))if(new Date(session.expiresAt).getTime()<=current){delete db.sessions[id];changed=true;}
+  const current=Date.now(), sessions={...db.sessions};
+  for(const [id,session] of Object.entries(sessions))if(new Date(session.expiresAt).getTime()<=current)delete sessions[id];
   for(const [state,pending] of oauthStates)if(pending.expiresAt<=current)oauthStates.delete(state);
-  if(changed)saveDb();
+  if(Object.keys(sessions).length!==Object.keys(db.sessions).length)saveDb({...db,sessions});
 }
-function saveDb() {
+function writeDb(next) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const temp = `${DB_FILE}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(db, null, 2));
+  fs.writeFileSync(temp, JSON.stringify(next, null, 2));
   fs.renameSync(temp, DB_FILE);
+}
+function saveDb(next) {
+  writeDb(next);
+  db = next;
+}
+function saveUser(user, changes) {
+  // Keep the live user reference for concurrent calendar and MCP requests.
+  const id = Object.keys(db.users).find(key => db.users[key] === user);
+  if (id === undefined) throw new Error('UNKNOWN_USER');
+  writeDb({...db, users:{...db.users, [id]:{...user,...changes}}});
+  Object.assign(user,changes);
 }
 function send(res, status, payload, headers = {}) {
   const body = payload == null ? '' : JSON.stringify(payload);
@@ -199,6 +211,15 @@ function requireUser(req,res) {
   if (!hasWorkspace(user)) return fail(res,...workspaceUnavailable);
   return user;
 }
+function checkJsonDepth(value, depth = 1) {
+  if (value === null || typeof value !== 'object') return;
+  if (depth > MAX_JSON_DEPTH) throw new Error('INVALID_JSON');
+  if (Array.isArray(value)) {
+    for (const item of value) checkJsonDepth(item, depth + 1);
+  } else {
+    for (const key of Object.keys(value)) checkJsonDepth(value[key], depth + 1);
+  }
+}
 async function body(req) {
   const chunks=[]; let size=0;
   for await (const chunk of req) { size+=chunk.length; if(size>MAX_REQUEST_BYTES) throw new Error('PAYLOAD_TOO_LARGE'); chunks.push(chunk); }
@@ -206,6 +227,7 @@ async function body(req) {
   let data;
   try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('INVALID_JSON'); }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('INVALID_JSON');
+  checkJsonDepth(data);
   return data;
 }
 function publicUser(user) { return { id:user.id, name:user.name, email:user.email, avatarUrl:user.avatarUrl || '' }; }
@@ -222,14 +244,15 @@ function exportWorkspace(user) {
 }
 function createSession(userId) {
   const id = crypto.randomBytes(32).toString('base64url');
-  db.sessions[id] = { userId, expiresAt:new Date(Date.now()+14*86400000).toISOString() };
-  saveDb(); return id;
+  const session = { userId, expiresAt:new Date(Date.now()+14*86400000).toISOString() };
+  saveDb({...db,sessions:{...db.sessions,[id]:session}});
+  return id;
 }
 function upsertUser(identity, user = Object.values(db.users).find(u => u.providerId === identity.providerId)) {
   if (user && !hasWorkspace(user)) return null;
-  if (!user) { user={ id:uid(), providerId:identity.providerId, name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||'', createdAt:now(), workspace:defaultWorkspace(identity.name,identity.email) }; db.users[user.id]=user; }
-  else { Object.assign(user,{ providerId:identity.providerId, name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||user.avatarUrl }); }
-  saveDb(); return user;
+  if (!user) { user={ id:uid(), providerId:identity.providerId, name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||'', createdAt:now(), workspace:defaultWorkspace(identity.name,identity.email) }; saveDb({...db,users:{...db.users,[user.id]:user}}); }
+  else { saveUser(user,{ providerId:identity.providerId, name:identity.name, email:identity.email, avatarUrl:identity.avatarUrl||user.avatarUrl }); }
+  return user;
 }
 function origin(req) { return APP_ORIGIN || `${req.headers['x-forwarded-proto'] || (IS_PROD?'https':'http')}://${req.headers.host}`; }
 function googleRedirectUri(req) { return GOOGLE_REDIRECT_URI || `${origin(req)}/api/v1/auth/google/callback`; }
@@ -282,8 +305,8 @@ async function googleCallback(req,res,url) {
     if(!String(tokens.scope||'').split(' ').includes(CALENDAR_SCOPE))return redirectWithCalendarResult(res,pending.returnTo,'scope');
     const refreshToken=tokens.refresh_token||user.googleCalendar?.refreshToken||'';
     if(!refreshToken)return redirectWithCalendarResult(res,pending.returnTo,'failed');
-    user.googleCalendar={...(user.googleCalendar||{}),refreshToken,connectedAt:now(),eventIds:user.googleCalendar?.eventIds||{}};
-    saveDb();return redirectWithCalendarResult(res,pending.returnTo,'connected');
+    saveUser(user,{googleCalendar:{...user.googleCalendar,refreshToken,connectedAt:now(),eventIds:user.googleCalendar?.eventIds||{}}});
+    return redirectWithCalendarResult(res,pending.returnTo,'connected');
   }
   const infoRes=await fetch('https://openidconnect.googleapis.com/v1/userinfo',{headers:{Authorization:`Bearer ${tokens.access_token}`}});
   if(!infoRes.ok) return fail(res,502,'Google 사용자 정보를 가져오지 못했습니다.','GOOGLE_PROFILE_FAILED');
@@ -328,11 +351,11 @@ async function calendarAccessToken(user){
   if(!response.ok){
     const body=await response.json().catch(()=>null);
     // invalid_grant: 권한 철회 또는 테스트 모드 앱의 7일 만료. 끊긴 연결을 '연결됨'으로 남겨 두지 않습니다.
-    if(body?.error==='invalid_grant'){delete user.googleCalendar.refreshToken;saveDb();}
+    if(body?.error==='invalid_grant'){saveUser(user,{googleCalendar:{...user.googleCalendar,refreshToken:undefined}});}
     const error=new Error('CALENDAR_TOKEN_FAILED');error.status=response.status;error.reason=body?.error;throw error;
   }
   const tokens=await response.json();
-  if(tokens.scope&&!String(tokens.scope).split(' ').includes(CALENDAR_SCOPE)){delete user.googleCalendar.refreshToken;saveDb();throw new Error('CALENDAR_SCOPE_MISSING');}
+  if(tokens.scope&&!String(tokens.scope).split(' ').includes(CALENDAR_SCOPE)){saveUser(user,{googleCalendar:{...user.googleCalendar,refreshToken:undefined}});throw new Error('CALENDAR_SCOPE_MISSING');}
   return tokens.access_token;
 }
 
@@ -374,7 +397,7 @@ async function googleCalendarFailure(response){
 }
 
 async function syncGoogleCalendar(user){
-  const token=await calendarAccessToken(user),connection=user.googleCalendar,eventIds=connection.eventIds||{},built=folioCalendarEvents(user.workspace),events=built.events,active=new Set(events.map(item=>item.key));let created=0,updated=0,removed=0,failed=0;const failures=[];
+  const token=await calendarAccessToken(user),connection=user.googleCalendar,eventIds={...connection.eventIds},built=folioCalendarEvents(user.workspace),events=built.events,active=new Set(events.map(item=>item.key));let created=0,updated=0,removed=0,failed=0;const failures=[];
   const headers={Authorization:`Bearer ${token}`,'Content-Type':'application/json'};
   await Promise.all(Object.entries(eventIds).filter(([key])=>!active.has(key)).map(async([key,eventId])=>{try{const response=await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,{method:'DELETE',headers});if(response.ok||[404,410].includes(response.status)){delete eventIds[key];removed++;return;}failed++;failures.push(`${key}:delete:${await googleCalendarFailure(response)}`);}catch(error){failed++;failures.push(`${key}:delete:network`);}}));
   await Promise.all(events.map(async({key,...source})=>{const event={...source,extendedProperties:{private:{folioKey:key}}};let eventId=eventIds[key],response;
@@ -384,11 +407,13 @@ async function syncGoogleCalendar(user){
       if(!response.ok){failed++;failures.push(`${key}:${await googleCalendarFailure(response)}`);}
     }catch(error){failed++;failures.push(`${key}:network`);}
   }));
-  connection.eventIds=eventIds;connection.lastSyncedAt=now();saveDb();
+  const lastSyncedAt=now();
+  if (user.googleCalendar !== connection) throw new Error('CALENDAR_NOT_CONNECTED');
+  saveUser(user,{googleCalendar:{...connection,eventIds,lastSyncedAt}});
   // 모든 요청이 같은 이유로 실패하면 개별 일정이 아니라 설정 문제입니다.
   if(events.length&&failed===events.length&&failures.every(item=>/accessNotConfigured|SERVICE_DISABLED/.test(item)))throw new Error('CALENDAR_API_DISABLED');
-  if(events.length&&failed===events.length&&failures.every(item=>/insufficientPermissions|PERMISSION_DENIED|ACCESS_TOKEN_SCOPE_INSUFFICIENT/.test(item))){delete connection.refreshToken;saveDb();throw new Error('CALENDAR_SCOPE_MISSING');}
-  return {created,updated,removed,failed,skipped:built.invalid.length,total:events.length,lastSyncedAt:connection.lastSyncedAt,failures:failures.slice(0,10)};
+  if(events.length&&failed===events.length&&failures.every(item=>/insufficientPermissions|PERMISSION_DENIED|ACCESS_TOKEN_SCOPE_INSUFFICIENT/.test(item))){saveUser(user,{googleCalendar:{...user.googleCalendar,refreshToken:undefined}});throw new Error('CALENDAR_SCOPE_MISSING');}
+  return {created,updated,removed,failed,skipped:built.invalid.length,total:events.length,lastSyncedAt,failures:failures.slice(0,10)};
 }
 
 function calendarSyncFailure(res,user,error){
@@ -425,7 +450,7 @@ function aiKeyAuth(req) {
     const current=Date.now(),hits=(aiKeyHits.get(key.id)||[]).filter(time=>current-time<AI_KEY_LIMIT.windowMs);
     if(hits.length>=AI_KEY_LIMIT.max)return {error:[429,'요청이 너무 많습니다. 1분 뒤에 다시 시도해 주세요.','RATE_LIMITED']};
     hits.push(current);aiKeyHits.set(key.id,hits);
-    if(!key.lastUsedAt||current-Date.parse(key.lastUsedAt)>60_000){key.lastUsedAt=now();saveDb();}
+    if(!key.lastUsedAt||current-Date.parse(key.lastUsedAt)>60_000){saveUser(user,{aiKeys:user.aiKeys.map(item=>item===key?{...key,lastUsedAt:now()}:item)});}
     return {user};
   }
   return {error:[401,'AI 연결 키가 올바르지 않습니다. Folio의 AI 연결 화면에서 새 키를 만들어 주세요.','INVALID_AI_KEY']};
@@ -543,31 +568,42 @@ async function api(req,res,url) {
   if(method==='GET'&&route==='/api/v1/auth/google') return googleStart(req,res,url);
   if(method==='GET'&&route==='/api/v1/auth/google/callback') return googleCallback(req,res,url);
   if(method==='GET'&&route==='/api/v1/auth/session'){const user=requireUser(req,res);if(user)return ok(res,publicUser(user));return;}
-  if(method==='POST'&&route==='/api/v1/auth/logout'){const id=cookies(req).folio_session;if(id)delete db.sessions[id];saveDb();res.writeHead(204,{'Set-Cookie':sessionCookie('',0)});return res.end();}
-  const user=requireUser(req,res); if(!user)return; const w=user.workspace;
+  if(method==='POST'&&route==='/api/v1/auth/logout'){const id=cookies(req).folio_session;if(id){const sessions={...db.sessions};delete sessions[id];saveDb({...db,sessions});}res.writeHead(204,{'Set-Cookie':sessionCookie('',0)});return res.end();}
+  const user=requireUser(req,res); if(!user)return;
+  const reading = method === 'GET';
+  const payload = reading ? {} : await body(req);
+  if (!reading && getUser(req) !== user) return fail(res,401,'로그인이 필요합니다.','UNAUTHENTICATED');
+  if(method==='POST'&&route==='/api/v1/calendar/sync'){
+    try{return ok(res,await syncGoogleCalendar(user));}
+    catch(error){console.error(error);return calendarSyncFailure(res,user,error);}
+  }
   const jobWrite = (method === 'POST' && route === '/api/v1/jobs') ||
     (method === 'PATCH' && /^\/api\/v1\/jobs\/[^/]+$/.test(route));
   const applicationWrite = (method === 'POST' && route === '/api/v1/applications') ||
     (method === 'PATCH' && /^\/api\/v1\/applications\/[^/]+$/.test(route));
-  const writePayload = jobWrite || applicationWrite ? await body(req) : undefined;
-  if (jobWrite && ['pageContent','pageHtml','pages'].some(key => Object.hasOwn(writePayload,key))) {
+  if (jobWrite && ['pageContent','pageHtml','pages'].some(key => Object.hasOwn(payload,key))) {
     return fail(res,409,'공고 메모 편집이 종료되었습니다. 입력 내용을 따로 복사한 뒤 새로고침해 주세요.','LEGACY_JOB_NOTES');
   }
-  if (applicationWrite && writePayload.processSteps !== undefined) {
-    if (!validProcessSteps(writePayload.processSteps)) {
+  if (applicationWrite && payload.processSteps !== undefined) {
+    if (!validProcessSteps(payload.processSteps)) {
       return fail(res,400,'전형 목록의 단계 이름과 입력 형식을 확인해 주세요.','INVALID_PROCESS_STEPS');
     }
-    if (req.viaKey) writePayload.processSteps = writePayload.processSteps.map(step => ({
+    if (req.viaKey) payload.processSteps = payload.processSteps.map(step => ({
       id:step.id || uid(), name:step.name.trim(), date:step.date || '', status:step.status || '예정',
       ...(step.date ? {} : {dateTbd:true})
     }));
   }
+  // Build each write from the latest workspace after reading the entire request.
+  const w = reading
+    ? {...user.workspace, discovery:{...user.workspace.discovery}}
+    : structuredClone(user.workspace);
+  const saveWorkspace = () => saveUser(user,{workspace:w});
   w.archivedApplications=Array.isArray(w.archivedApplications)?w.archivedApplications:[];
   w.vaultNotes=Array.isArray(w.vaultNotes)?w.vaultNotes:[];
   if(!Array.isArray(w.consultations))w.consultations=[];
   const discoveryState=discovery.ensureDiscovery(w);
   const watchItems=watch.ensureWatch(w);
-  if(ensureCareerVault(w))saveDb();
+  if(ensureCareerVault(w) && reading)saveWorkspace();
   if(method==='GET'&&route==='/api/v1/bootstrap'){
     // Keep the historical auto-completion view without rewriting the original records.
     const applications = applicationsForRead(w);
@@ -575,27 +611,29 @@ async function api(req,res,url) {
   if(method==='GET'&&route==='/api/v1/discovery/status')return ok(res,{items:discoveryState.items.map(item=>discovery.postingView(w,item))});
   if(method==='GET'&&route==='/api/v1/ai-keys')return ok(res,(user.aiKeys||[]).map(aiKeyView));
   const aiKeyMatch=route.match(/^\/api\/v1\/ai-keys\/([^/]+)$/);
-  if(aiKeyMatch&&method==='DELETE'){const before=(user.aiKeys||[]).length;user.aiKeys=(user.aiKeys||[]).filter(key=>key.id!==aiKeyMatch[1]);if(before===user.aiKeys.length)return fail(res,404,'AI 연결 키를 찾을 수 없습니다.','NOT_FOUND');aiKeyHits.delete(aiKeyMatch[1]);saveDb();res.writeHead(204);return res.end();}
+  if(aiKeyMatch&&method==='DELETE'){
+    const aiKeys=(user.aiKeys||[]).filter(key=>key.id!==aiKeyMatch[1]);
+    if(aiKeys.length===(user.aiKeys||[]).length)return fail(res,404,'AI 연결 키를 찾을 수 없습니다.','NOT_FOUND');
+    saveUser(user,{aiKeys});aiKeyHits.delete(aiKeyMatch[1]);res.writeHead(204);return res.end();
+  }
   if(method==='GET'&&route==='/api/v1/calendar/status')return ok(res,{connected:Boolean(user.googleCalendar?.refreshToken),lastSyncedAt:user.googleCalendar?.lastSyncedAt||'',configured:Boolean(GOOGLE_CLIENT_ID&&GOOGLE_CLIENT_SECRET)});
   if(method==='GET'&&route==='/api/v1/calendar/connect')return googleCalendarStart(req,res,url,user);
-  if(method==='POST'&&route==='/api/v1/calendar/sync'){try{return ok(res,await syncGoogleCalendar(user));}catch(error){console.error(error);return calendarSyncFailure(res,user,error);}}
-  if(method==='POST'&&route==='/api/v1/calendar/disconnect'){delete user.googleCalendar;saveDb();res.writeHead(204);return res.end();}
-  if(method==='GET'&&route==='/api/v1/account/export')return send(res,200,{data:exportWorkspace(user)},{'Content-Disposition':`attachment; filename="folio-export-${new Date().toISOString().slice(0,10)}.json"`,'Cache-Control':'no-store'});
+  if(method==='POST'&&route==='/api/v1/calendar/disconnect'){saveUser(user,{googleCalendar:undefined});res.writeHead(204);return res.end();}
+  if(method==='GET'&&route==='/api/v1/account/export')return send(res,200,{data:exportWorkspace({...user,workspace:w})},{'Content-Disposition':`attachment; filename="folio-export-${new Date().toISOString().slice(0,10)}.json"`,'Cache-Control':'no-store'});
   let fileMatch=route.match(/^\/api\/v1\/files\/([^/]+)$/);
   if(fileMatch&&method==='GET'){
     const item=(w.attachments||[]).find(x=>x.id===fileMatch[1]);if(!item)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');
     const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);if(!fs.existsSync(filePath))return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');
     res.writeHead(200,{'Content-Type':item.type||'application/octet-stream','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(item.name)}`,'Content-Length':fs.statSync(filePath).size});return pipeline(fs.createReadStream(filePath),res);
   }
-  const payload=writePayload ?? await body(req);
   if(method==='POST'&&route==='/api/v1/ai-keys'){
     if(req.headers.origin&&req.headers.origin!==origin(req))return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
-    user.aiKeys=Array.isArray(user.aiKeys)?user.aiKeys:[];
-    if(user.aiKeys.length>=MAX_AI_KEYS)return fail(res,400,`AI 연결 키는 ${MAX_AI_KEYS}개까지 만들 수 있습니다. 쓰지 않는 키를 먼저 폐기해 주세요.`,'TOO_MANY_AI_KEYS');
+    const aiKeys=Array.isArray(user.aiKeys)?user.aiKeys:[];
+    if(aiKeys.length>=MAX_AI_KEYS)return fail(res,400,`AI 연결 키는 ${MAX_AI_KEYS}개까지 만들 수 있습니다. 쓰지 않는 키를 먼저 폐기해 주세요.`,'TOO_MANY_AI_KEYS');
     const name=String(payload.name||'').trim().slice(0,60);if(!name)return fail(res,400,'어떤 AI가 쓸 키인지 이름을 입력해 주세요.','INVALID_AI_KEY_NAME');
     const token=`folio_${crypto.randomBytes(32).toString('base64url')}`;
     const key={id:uid(),name,hash:tokenHash(token),prefix:token.slice(0,12),createdAt:now(),lastUsedAt:''};
-    user.aiKeys.unshift(key);saveDb();return ok(res,{...aiKeyView(key),token},201);
+    saveUser(user,{aiKeys:[key,...aiKeys]});return ok(res,{...aiKeyView(key),token},201);
   }
   if(route.startsWith('/api/v1/discovery/')){
     if(req.headers.origin&&req.headers.origin!==origin(req))return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
@@ -604,19 +642,19 @@ async function api(req,res,url) {
         const raw=discovery.newPosting(payload,'manual');
         if(discovery.isDeletedPosting(discoveryState,raw))return fail(res,409,'삭제한 추천 공고라 다시 넣지 않았습니다.','DELETED_POSTING');
         const result=discovery.mergePosting(discoveryState.items,raw);
-        saveDb();return ok(res,discovery.postingView(w,result.item),result.added?201:200);
+        saveWorkspace();return ok(res,discovery.postingView(w,result.item),result.added?201:200);
       }
       const postingMatch=route.match(/^\/api\/v1\/discovery\/postings\/([^/]+)(?:\/(save|decision))?$/);
       if(postingMatch){
         const item=discoveryState.items.find(x=>x.id===postingMatch[1]);if(!item)return fail(res,404,'추천 공고를 찾을 수 없습니다.','NOT_FOUND');
-        if(method==='POST'&&postingMatch[2]==='save'){const job=discovery.savePosting(w,item);saveDb();return ok(res,job);}
-        if(method==='POST'&&postingMatch[2]==='decision'){const {job,application}=discovery.decidePosting(w,item,payload);saveDb();return ok(res,{posting:discovery.postingView(w,item),job,application});}
-        if(method==='DELETE'&&!postingMatch[2]){discovery.deletePosting(discoveryState,item);saveDb();res.writeHead(204);return res.end();}
+        if(method==='POST'&&postingMatch[2]==='save'){const job=discovery.savePosting(w,item);saveWorkspace();return ok(res,job);}
+        if(method==='POST'&&postingMatch[2]==='decision'){const {job,application}=discovery.decidePosting(w,item,payload);saveWorkspace();return ok(res,{posting:discovery.postingView(w,item),job,application});}
+        if(method==='DELETE'&&!postingMatch[2]){discovery.deletePosting(discoveryState,item);saveWorkspace();res.writeHead(204);return res.end();}
         if(method==='PATCH'&&!postingMatch[2]){
           if(payload.hidden===undefined&&payload.tags===undefined)throw new Error('INVALID_POSTING');
           if(payload.hidden!==undefined){if(typeof payload.hidden!=='boolean')throw new Error('INVALID_POSTING');item.hidden=payload.hidden;if(!item.hidden&&item.decision?.kind==='rejected')delete item.decision;}
           if(payload.tags!==undefined)discovery.setTags(item,payload.tags);
-          saveDb();return ok(res,discovery.postingView(w,item));
+          saveWorkspace();return ok(res,discovery.postingView(w,item));
         }
       }
     }catch(error){
@@ -627,15 +665,15 @@ async function api(req,res,url) {
   if(route==='/api/v1/watch-companies'||route.startsWith('/api/v1/watch-companies/')){
     if(req.headers.origin&&req.headers.origin!==origin(req))return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
     try{
-      if(method==='POST'&&route==='/api/v1/watch-companies'){const result=watch.addWatch(watchItems,payload);saveDb();return ok(res,result.item,result.added?201:200);}
+      if(method==='POST'&&route==='/api/v1/watch-companies'){const result=watch.addWatch(watchItems,payload);saveWorkspace();return ok(res,result.item,result.added?201:200);}
       // Opening the watch list clears the "new posting" marks.
-      if(method==='POST'&&route==='/api/v1/watch-companies/seen'){w.watchSeenAt=now();saveDb();return ok(res,{watchSeenAt:w.watchSeenAt});}
+      if(method==='POST'&&route==='/api/v1/watch-companies/seen'){w.watchSeenAt=now();saveWorkspace();return ok(res,{watchSeenAt:w.watchSeenAt});}
       const watchMatch=route.match(/^\/api\/v1\/watch-companies\/([^/]+)(?:\/(checked))?$/);
       if(watchMatch){
         const item=watchItems.find(x=>x.id===watchMatch[1]);if(!item)return fail(res,404,'관심 기업을 찾을 수 없습니다.','NOT_FOUND');
-        if(method==='POST'&&watchMatch[2]==='checked'){watch.markChecked(item,payload);saveDb();return ok(res,item);}
-        if(method==='PATCH'&&!watchMatch[2]){watch.updateWatch(watchItems,item,payload);saveDb();return ok(res,item);}
-        if(method==='DELETE'&&!watchMatch[2]){w.watchCompanies=watchItems.filter(x=>x!==item);saveDb();res.writeHead(204);return res.end();}
+        if(method==='POST'&&watchMatch[2]==='checked'){watch.markChecked(item,payload);saveWorkspace();return ok(res,item);}
+        if(method==='PATCH'&&!watchMatch[2]){watch.updateWatch(watchItems,item,payload);saveWorkspace();return ok(res,item);}
+        if(method==='DELETE'&&!watchMatch[2]){w.watchCompanies=watchItems.filter(x=>x!==item);saveWorkspace();res.writeHead(204);return res.end();}
       }
     }catch(error){
       const messages={INVALID_WATCH:'회사명과 올바른 채용 페이지 주소(http/https)를 확인해 주세요.',DUPLICATE_WATCH:'같은 이름의 관심 기업이 이미 있습니다.',TOO_MANY_WATCH:`관심 기업은 ${watch.MAX_WATCH}개까지 둘 수 있습니다.`};
@@ -659,7 +697,7 @@ async function api(req,res,url) {
     if(payload.kind==='company-analysis')for(const raw of payload.data.analyses||[]){if(!raw||typeof raw!=='object'||!clean(raw.company))continue;const job=ensureJob(raw.company,raw.role);if(!job)continue;const list=(value,max=100)=>Array.isArray(value)?value.map(x=>clean(x,1000)).filter(Boolean).slice(0,max):[];job.companyAnalysis={overview:clean(raw.overview,20000),products:list(raw.products),industry:clean(raw.industry,500),culture:list(raw.culture),recentTopics:list(raw.recentTopics),roleResponsibilities:list(raw.roleResponsibilities),requirements:list(raw.requirements),preferred:list(raw.preferred),fitEvidence:list(raw.fitEvidence),gaps:list(raw.gaps),interviewTopics:list(raw.interviewTopics),sources:(Array.isArray(raw.sources)?raw.sources:[]).map(source=>({title:clean(source?.title,500),url:clean(source?.url,2000)})).filter(source=>source.title||source.url).slice(0,100),analyzedAt:now()};job.skills=[...new Set([...(job.skills||[]),...job.companyAnalysis.requirements,...job.companyAnalysis.preferred])].slice(0,100);total++;}
     if(payload.kind==='interviews')for(const raw of payload.data.interviews||[]){if(!raw||typeof raw!=='object'||!clean(raw.company))continue;const key=[raw.company,raw.role,raw.date,raw.type].map(x=>clean(x).toLowerCase()).join('|');if(w.interviews.some(item=>[item.company,item.role,item.date,item.type].map(x=>clean(x).toLowerCase()).join('|')===key)){skippedDuplicates++;continue;}w.interviews.push({id:uid(),company:clean(raw.company,200),role:clean(raw.role,200),date:clean(raw.date,50),type:clean(raw.type,100)||'기타',memo:clean(raw.memo,5000),prepared:Math.max(0,Math.min(100,Number(raw.prepared)||0)),createdAt:now()});total++;}
     if(payload.kind==='interviews')w.interviews.sort((a,b)=>a.date.localeCompare(b.date));
-    saveDb();return ok(res,{workspace:w,imported:{total,skippedDuplicates}});
+    saveWorkspace();return ok(res,{workspace:w,imported:{total,skippedDuplicates}});
   }
   if(method==='POST'&&route==='/api/v1/career-import'){
     if(payload?.format!=='folio-career-import'||payload?.version!==1)return fail(res,400,'Folio 커리어 가져오기 형식이 올바르지 않습니다.','INVALID_IMPORT_FORMAT');
@@ -696,39 +734,49 @@ async function api(req,res,url) {
     const facts=[];
     for(const raw of candidates){const fact=normalizeCareerFact(raw,source.id);if(!fact.title.trim())continue;const key=`${fact.category}|${fact.title.toLowerCase()}|${fact.organization.toLowerCase()}|${fact.period.toLowerCase()}`;if(knownFacts.has(key)){skippedDuplicates++;continue;}knownFacts.add(key);facts.push(fact);}
     if(facts.length){w.careerSources.unshift(source);w.careerFacts.unshift(...facts);}
-    saveDb();return ok(res,{workspace:w,imported:{profileFields,profileItems,facts:facts.length,skippedDuplicates}});
+    saveWorkspace();return ok(res,{workspace:w,imported:{profileFields,profileItems,facts:facts.length,skippedDuplicates}});
   }
-  if(method==='POST'&&route==='/api/v1/workspace/reset'){delete user.botToken;delete user.aiKeys;removeUserUploads(user.id);user.workspace=defaultWorkspace(user.name,user.email);saveDb();return ok(res,user.workspace);}
-  if(method==='DELETE'&&route==='/api/v1/account'){
+  if(method==='POST'&&route==='/api/v1/workspace/reset'){
+    saveUser(user,{botToken:undefined,aiKeys:undefined,workspace:defaultWorkspace(user.name,user.email)});
     removeUserUploads(user.id);
-    for(const [id,session] of Object.entries(db.sessions))if(session.userId===user.id)delete db.sessions[id];
-    delete db.users[user.id];saveDb();res.writeHead(204,{'Set-Cookie':sessionCookie('',0)});return res.end();
+    return ok(res,user.workspace);
+  }
+  if(method==='DELETE'&&route==='/api/v1/account'){
+    const sessions={...db.sessions},users={...db.users};
+    for(const [id,session] of Object.entries(sessions))if(session.userId===user.id)delete sessions[id];
+    delete users[user.id];
+    saveDb({...db,users,sessions});
+    removeUserUploads(user.id);
+    res.writeHead(204,{'Set-Cookie':sessionCookie('',0)});return res.end();
   }
   if(method==='PUT'&&route==='/api/v1/preferences'){
     if (!['off','junior'].includes(payload?.scoring) || !['simple','korean'].includes(payload?.stages)) {
       return fail(res,400,'지원 양식을 확인하세요.','INVALID_PREFERENCES');
     }
     w.preferences={scoring:payload.scoring,stages:payload.stages};
-    saveDb();
+    saveWorkspace();
     return ok(res,w.preferences);
   }
-  if(method==='PUT'&&route==='/api/v1/profile'){w.profile={...w.profile,...payload};saveDb();return ok(res,w.profile);}
-  if(method==='POST'&&route==='/api/v1/career-stories'){const item={...payload,id:uid(),createdAt:now()};w.stories.unshift(item);saveDb();return ok(res,item,201);}
+  if(method==='PUT'&&route==='/api/v1/profile'){w.profile={...w.profile,...payload};saveWorkspace();return ok(res,w.profile);}
+  if(method==='POST'&&route==='/api/v1/career-stories'){const item={...payload,id:uid(),createdAt:now()};w.stories.unshift(item);saveWorkspace();return ok(res,item,201);}
   if(method==='POST'&&route==='/api/v1/career-sources'){
     if(!payload.name)return fail(res,400,'원본 이름을 입력하세요.','INVALID_SOURCE');
     if(payload.attachmentId&&!(w.attachments||[]).some(x=>x.id===payload.attachmentId))return fail(res,404,'연결할 파일을 찾을 수 없습니다.','NOT_FOUND');
     const item={id:uid(),name:String(payload.name).slice(0,200),type:['resume','portfolio','career-note'].includes(payload.type)?payload.type:'resume',attachmentId:payload.attachmentId||undefined,rawText:String(payload.rawText||'').slice(0,150000)||undefined,status:'ready',createdAt:now()};
-    w.careerSources.unshift(item);saveDb();return ok(res,item,201);
+    w.careerSources.unshift(item);saveWorkspace();return ok(res,item,201);
   }
   const sourceMatch=route.match(/^\/api\/v1\/career-sources\/([^/]+)$/);
   if(sourceMatch&&method==='DELETE'){
     const index=w.careerSources.findIndex(x=>x.id===sourceMatch[1]);if(index<0)return fail(res,404,'원본을 찾을 수 없습니다.','NOT_FOUND');
     const [source]=w.careerSources.splice(index,1);w.careerFacts=w.careerFacts.filter(f=>!f.sourceIds.includes(source.id));
-    if(source.attachmentId){const fileIndex=(w.attachments||[]).findIndex(x=>x.id===source.attachmentId);if(fileIndex>=0){const [file]=w.attachments.splice(fileIndex,1);const filePath=path.join(DATA_DIR,'uploads',user.id,file.storageName);if(fs.existsSync(filePath))fs.unlinkSync(filePath);}}
-    saveDb();res.writeHead(204);return res.end();
+    const fileIndex=source.attachmentId ? (w.attachments||[]).findIndex(x=>x.id===source.attachmentId) : -1;
+    const [file]=fileIndex>=0 ? w.attachments.splice(fileIndex,1) : [];
+    saveWorkspace();
+    if(file)fs.rmSync(path.join(DATA_DIR,'uploads',user.id,file.storageName),{force:true});
+    res.writeHead(204);return res.end();
   }
   if(method==='POST'&&route==='/api/v1/career-facts'){
-    const item=normalizeCareerFact(payload,'');item.sourceIds=Array.isArray(payload.sourceIds)?payload.sourceIds.filter(id=>w.careerSources.some(source=>source.id===id)):[];item.status=['review','verified','excluded'].includes(payload.status)?payload.status:'review';item.sensitive=Boolean(payload.sensitive);w.careerFacts.unshift(item);saveDb();return ok(res,item,201);
+    const item=normalizeCareerFact(payload,'');item.sourceIds=Array.isArray(payload.sourceIds)?payload.sourceIds.filter(id=>w.careerSources.some(source=>source.id===id)):[];item.status=['review','verified','excluded'].includes(payload.status)?payload.status:'review';item.sensitive=Boolean(payload.sensitive);w.careerFacts.unshift(item);saveWorkspace();return ok(res,item,201);
   }
   let factMatch=route.match(/^\/api\/v1\/career-facts\/([^/]+)$/);
   if(factMatch&&method==='PATCH'){
@@ -739,9 +787,9 @@ async function api(req,res,url) {
     if(payload.sourceIds!==undefined)item.sourceIds=(Array.isArray(payload.sourceIds)?payload.sourceIds:[]).filter(id=>w.careerSources.some(source=>source.id===id));
     if(payload.status!==undefined&&['review','verified','excluded'].includes(payload.status))item.status=payload.status;
     if(payload.sensitive!==undefined)item.sensitive=Boolean(payload.sensitive);
-    item.updatedAt=now();saveDb();return ok(res,item);
+    item.updatedAt=now();saveWorkspace();return ok(res,item);
   }
-  if(factMatch&&method==='DELETE'){const before=w.careerFacts.length;w.careerFacts=w.careerFacts.filter(x=>x.id!==factMatch[1]);if(before===w.careerFacts.length)return fail(res,404,'커리어 정보를 찾을 수 없습니다.','NOT_FOUND');saveDb();res.writeHead(204);return res.end();}
+  if(factMatch&&method==='DELETE'){const before=w.careerFacts.length;w.careerFacts=w.careerFacts.filter(x=>x.id!==factMatch[1]);if(before===w.careerFacts.length)return fail(res,404,'커리어 정보를 찾을 수 없습니다.','NOT_FOUND');saveWorkspace();res.writeHead(204);return res.end();}
   if (jobWrite) {
     let item;
     if (method === 'POST') {
@@ -756,7 +804,7 @@ async function api(req,res,url) {
         item = {...defaults,...payload,id:uid(),alwaysOpen:Boolean(payload.alwaysOpen),
           deadline:payload.alwaysOpen ? '' : String(payload.deadline || ''),createdAt:now()};
         w.jobs.unshift(item);
-        saveDb();
+        saveWorkspace();
         return ok(res,item,201);
       }
     } else {
@@ -769,7 +817,7 @@ async function api(req,res,url) {
     }
     if (item.alwaysOpen) item.deadline = '';
     item.updatedAt = now();
-    saveDb();
+    saveWorkspace();
     return ok(res,item);
   }
   if(method==='POST'&&route==='/api/v1/applications'){const same=(a,b)=>String(a||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()===String(b||'').trim().replace(/\s+/g,' ').toLocaleLowerCase(),score=(value,min,max)=>Math.min(max,Math.max(min,Number(value)||0));let job=w.jobs.find(j=>j.id===payload.jobId)||w.jobs.find(j=>same(j.company,payload.company)&&same(j.role,payload.role));if(!job){job={id:uid(),company:String(payload.company||'').trim(),role:String(payload.role||'').trim(),location:payload.location||'',deadline:payload.alwaysOpen?'':payload.deadline||'',alwaysOpen:Boolean(payload.alwaysOpen),url:payload.url||'',notionUrl:payload.notionUrl||'',description:'',skills:[]};w.jobs.unshift(job)}else for(const key of ['location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';const item={id:uid(),jobId:job.id,status:payload.status||'관심',considering:Boolean(payload.considering),careerGrade:['S','A','B','C','D'].includes(payload.careerGrade)?payload.careerGrade:undefined,expectedGrade:['S','A','B','C','D'].includes(payload.expectedGrade)?payload.expectedGrade:undefined,careerLevel:Math.round(score(payload.careerLevel,0,5)),compensationLevel:Math.round(score(payload.compensationLevel,0,5)),passLevel:Math.round(score(payload.passLevel,0,5)),workLevel:Math.round(score(payload.workLevel,0,5)),applicationFitScore:score(payload.applicationFitScore,0,25),compensationScore:score(payload.compensationScore,0,15),companyScore:score(payload.companyScore,0,5),locationScore:score(payload.locationScore,0,10),processScore:score(payload.processScore,0,10),priorityAdjustment:score(payload.priorityAdjustment,-10,10),appliedAt:payload.appliedAt||'',nextProcess:payload.nextProcess||payload.next||'',nextDate:payload.nextDate||'',processSteps:Array.isArray(payload.processSteps)?payload.processSteps:[],next:payload.nextProcess||payload.next||'',memo:payload.memo||'',rejectionReason:String(payload.rejectionReason||''),createdAt:now()};
@@ -780,12 +828,12 @@ async function api(req,res,url) {
       item.nextDate = date;
       item.processSteps = [{id:uid(), name:item.next, date, dateTbd:!date, status:'예정'}];
     }
-    w.applications.unshift(item);saveDb();return ok(res,item,201);
+    w.applications.unshift(item);saveWorkspace();return ok(res,item,201);
   }
-  if(method==='POST'&&route==='/api/v1/interviews'){const item={...payload,id:uid(),createdAt:now()};w.interviews.push(item);w.interviews.sort((a,b)=>a.date.localeCompare(b.date));saveDb();return ok(res,item,201);}
+  if(method==='POST'&&route==='/api/v1/interviews'){const item={...payload,id:uid(),createdAt:now()};w.interviews.push(item);w.interviews.sort((a,b)=>a.date.localeCompare(b.date));saveWorkspace();return ok(res,item,201);}
   let interviewMatch=route.match(/^\/api\/v1\/interviews\/([^/]+)$/);
-  if(interviewMatch&&method==='PATCH'){const item=w.interviews.find(x=>x.id===interviewMatch[1]);if(!item)return fail(res,404,'면접 일정을 찾을 수 없습니다.','NOT_FOUND');Object.assign(item,payload,{updatedAt:now()});w.interviews.sort((a,b)=>a.date.localeCompare(b.date));saveDb();return ok(res,item);}
-  if(interviewMatch&&method==='DELETE'){const before=w.interviews.length;w.interviews=w.interviews.filter(x=>x.id!==interviewMatch[1]);if(before===w.interviews.length)return fail(res,404,'면접 일정을 찾을 수 없습니다.','NOT_FOUND');saveDb();res.writeHead(204);return res.end();}
+  if(interviewMatch&&method==='PATCH'){const item=w.interviews.find(x=>x.id===interviewMatch[1]);if(!item)return fail(res,404,'면접 일정을 찾을 수 없습니다.','NOT_FOUND');Object.assign(item,payload,{updatedAt:now()});w.interviews.sort((a,b)=>a.date.localeCompare(b.date));saveWorkspace();return ok(res,item);}
+  if(interviewMatch&&method==='DELETE'){const before=w.interviews.length;w.interviews=w.interviews.filter(x=>x.id!==interviewMatch[1]);if(before===w.interviews.length)return fail(res,404,'면접 일정을 찾을 수 없습니다.','NOT_FOUND');saveWorkspace();res.writeHead(204);return res.end();}
   if(method==='POST'&&route==='/api/v1/files'){
     if(!payload.name||!payload.data)return fail(res,400,'파일 정보가 필요합니다.','INVALID_FILE');
     const allowedTypes=new Set(['application/pdf','image/png','image/jpeg','image/gif','image/webp','image/bmp','image/x-ms-bmp','image/x-bmp','image/dib']);
@@ -797,11 +845,20 @@ async function api(req,res,url) {
     }
     const detectedType=buffer.subarray(0,5).toString()==='%PDF-'?'application/pdf':buffer.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))?'image/png':buffer[0]===255&&buffer[1]===216?'image/jpeg':buffer.subarray(0,3).toString()==='GIF'?'image/gif':buffer.subarray(0,4).toString()==='RIFF'&&buffer.subarray(8,12).toString()==='WEBP'?'image/webp':buffer.subarray(0,2).toString()==='BM'?'image/bmp':'';
     if(!detectedType)return fail(res,415,'파일 내용이 올바르지 않습니다.','INVALID_FILE_CONTENT');
-    const id=uid(),storageName=`${id}.bin`,dir=path.join(DATA_DIR,'uploads',user.id);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,storageName),buffer);
-    const item={id,name:String(payload.name).slice(0,200),type:detectedType,size:buffer.length,storageName,createdAt:now()};w.attachments=w.attachments||[];w.attachments.push(item);saveDb();return ok(res,item,201);
+    const id=uid(),storageName=`${id}.bin`,dir=path.join(DATA_DIR,'uploads',user.id);fs.mkdirSync(dir,{recursive:true});
+    const item={id,name:String(payload.name).slice(0,200),type:detectedType,size:buffer.length,storageName,createdAt:now()};w.attachments=w.attachments||[];w.attachments.push(item);
+    const filePath=path.join(dir,storageName);
+    try {
+      fs.writeFileSync(filePath,buffer);
+      saveWorkspace();
+    } catch (error) {
+      fs.rmSync(filePath,{force:true});
+      throw error;
+    }
+    return ok(res,item,201);
   }
-  if(fileMatch&&method==='PATCH'){const item=(w.attachments||[]).find(x=>x.id===fileMatch[1]);if(!item)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const name=String(payload.name||'').trim().slice(0,200);if(!name)return fail(res,400,'파일 이름을 입력해 주세요.','INVALID_FILE_NAME');item.name=name;item.updatedAt=now();saveDb();return ok(res,item);}
-  if(fileMatch&&method==='DELETE'){const index=(w.attachments||[]).findIndex(x=>x.id===fileMatch[1]);if(index<0)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.attachments.splice(index,1);const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);if(fs.existsSync(filePath))fs.unlinkSync(filePath);saveDb();res.writeHead(204);return res.end();}
+  if(fileMatch&&method==='PATCH'){const item=(w.attachments||[]).find(x=>x.id===fileMatch[1]);if(!item)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const name=String(payload.name||'').trim().slice(0,200);if(!name)return fail(res,400,'파일 이름을 입력해 주세요.','INVALID_FILE_NAME');item.name=name;item.updatedAt=now();saveWorkspace();return ok(res,item);}
+  if(fileMatch&&method==='DELETE'){const index=(w.attachments||[]).findIndex(x=>x.id===fileMatch[1]);if(index<0)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.attachments.splice(index,1);const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);saveWorkspace();fs.rmSync(filePath,{force:true});res.writeHead(204);return res.end();}
   const advanceMatch=route.match(/^\/api\/v1\/applications\/([^/]+)\/advance$/);
   if(advanceMatch&&method==='POST'){
     const item=w.applications.find(x=>x.id===advanceMatch[1]);if(!item)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');
@@ -810,7 +867,7 @@ async function api(req,res,url) {
     completePastProcessSteps({applications:[draft]});
     const result=advanceApplication(draft,payload);if(!result)return fail(res,409,'넘길 전형 단계가 없습니다. 먼저 전형 단계를 등록해 주세요.','NO_PROCESS_STEP');
     Object.assign(item,draft);
-    saveDb();return ok(res,result);
+    saveWorkspace();return ok(res,result);
   }
   const restoreMatch=route.match(/^\/api\/v1\/applications\/([^/]+)\/restore$/);
   if(restoreMatch&&method==='POST'){
@@ -818,7 +875,7 @@ async function api(req,res,url) {
     if(index<0)return fail(res,404,'보관된 지원 기록을 찾을 수 없습니다.','NOT_FOUND');
     const item=w.archivedApplications[index];
     if(w.applications.some(x=>x.jobId===item.jobId))return fail(res,409,'이미 지원 관리에 등록된 공고입니다.','CONFLICT');
-    w.archivedApplications.splice(index,1);delete item.archivedAt;item.updatedAt=now();w.applications.unshift(item);saveDb();return ok(res,item);
+    w.archivedApplications.splice(index,1);delete item.archivedAt;item.updatedAt=now();w.applications.unshift(item);saveWorkspace();return ok(res,item);
   }
   let match=route.match(/^\/api\/v1\/applications\/([^/]+)$/);
   if(match&&method==='PATCH'){const item=w.applications.find(x=>x.id===match[1]);if(!item)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');
@@ -843,8 +900,8 @@ async function api(req,res,url) {
         return merged;
       });
     }
-    for(const key of ['careerLevel','compensationLevel','passLevel','workLevel'])if(payload[key]!==undefined)payload[key]=Math.min(5,Math.max(0,Math.round(Number(payload[key])||0)));for(const [key,min,max] of [['applicationFitScore',0,25],['compensationScore',0,15],['companyScore',0,5],['locationScore',0,10],['processScore',0,10],['priorityAdjustment',-10,10]])if(payload[key]!==undefined)payload[key]=Math.min(max,Math.max(min,Number(payload[key])||0));for(const key of ['careerGrade','expectedGrade'])if(payload[key]!==undefined&&!['S','A','B','C','D'].includes(payload[key]))payload[key]=undefined;if(payload.documentResult!==undefined&&!['합격','불합격'].includes(payload.documentResult))payload.documentResult='';Object.assign(item,payload,{updatedAt:now()});const job=w.jobs.find(j=>j.id===item.jobId);if(job){for(const key of ['company','role','location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';}saveDb();return ok(res,item);}
-  if(match&&method==='DELETE'){const index=w.applications.findIndex(x=>x.id===match[1]);if(index<0)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.applications.splice(index,1);w.archivedApplications.unshift({...item,archivedAt:now()});saveDb();res.writeHead(204);return res.end();}
+    for(const key of ['careerLevel','compensationLevel','passLevel','workLevel'])if(payload[key]!==undefined)payload[key]=Math.min(5,Math.max(0,Math.round(Number(payload[key])||0)));for(const [key,min,max] of [['applicationFitScore',0,25],['compensationScore',0,15],['companyScore',0,5],['locationScore',0,10],['processScore',0,10],['priorityAdjustment',-10,10]])if(payload[key]!==undefined)payload[key]=Math.min(max,Math.max(min,Number(payload[key])||0));for(const key of ['careerGrade','expectedGrade'])if(payload[key]!==undefined&&!['S','A','B','C','D'].includes(payload[key]))payload[key]=undefined;if(payload.documentResult!==undefined&&!['합격','불합격'].includes(payload.documentResult))payload.documentResult='';Object.assign(item,payload,{updatedAt:now()});const job=w.jobs.find(j=>j.id===item.jobId);if(job){for(const key of ['company','role','location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';}saveWorkspace();return ok(res,item);}
+  if(match&&method==='DELETE'){const index=w.applications.findIndex(x=>x.id===match[1]);if(index<0)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.applications.splice(index,1);w.archivedApplications.unshift({...item,archivedAt:now()});saveWorkspace();res.writeHead(204);return res.end();}
   return fail(res,404,'API 경로를 찾을 수 없습니다.','NOT_FOUND');
 }
 
@@ -910,6 +967,6 @@ server.listen(PORT,IS_PROD && process.env.FOLIO_TEST !== '1' ? undefined : '127.
   if(IS_PROD&&!APP_ORIGIN)console.warn('APP_ORIGIN is recommended in production.');
   if(IS_PROD&&(!GOOGLE_CLIENT_ID||!GOOGLE_CLIENT_SECRET))console.warn('Google OAuth is not configured.');
 });
-function shutdown(signal){console.log(`${signal} received, shutting down.`);clearInterval(sessionCleanup);server.close(()=>{saveDb();process.exit(0)});setTimeout(()=>process.exit(1),10_000).unref();}
+function shutdown(signal){console.log(`${signal} received, shutting down.`);clearInterval(sessionCleanup);server.close(()=>{writeDb(db);process.exit(0)});setTimeout(()=>process.exit(1),10_000).unref();}
 process.on('SIGTERM',()=>shutdown('SIGTERM'));
 process.on('SIGINT',()=>shutdown('SIGINT'));

@@ -489,3 +489,88 @@ test('이전 커리어 원본과 검토 기록을 보존하고 첨부와 제안�
   assert.deepEqual(saved.careerFacts.slice(1),oldFacts);
   assert.deepEqual(saved.careerSources.slice(1),[oldSource]);
 });
+
+test('입력 범위를 벗어난 변경은 거절하고 다른 계정의 저장은 유지',async t=>{
+  const source=JSON.stringify(twoAccounts());
+  const {file}=await fixture(t,source);
+  let value='입력';
+  for(let i=0;i<75;i++)value=i%2?[value]:{value};
+  const response=await jsonRequest('jobs/one',{role:'변경',companyAnalysis:value});
+  const other=await jsonRequest('jobs/two',{role:'저장 확인'},'PATCH',otherSession);
+  assert.deepEqual([response.status,other.status],[400,200]);
+  const {users}=JSON.parse(fs.readFileSync(file));
+  assert.deepEqual(users.u.workspace,JSON.parse(source).users.u.workspace);
+  assert.equal(users.v.workspace.jobs[1].role,'저장 확인');
+  assert.equal((await request('bootstrap')).status,200);
+});
+
+test('파일 저장 실패 뒤 두 계정 모두 마지막 성공 상태에서 계속 저장',async t=>{
+  const {file}=await fixture(t,JSON.stringify(twoAccounts()));
+  const original=(await (await request('bootstrap')).json()).data;
+  fs.mkdirSync(file+'.tmp');
+  try {
+    const failed=await jsonRequest('jobs/one',{role:'미저장'});
+    assert.ok(failed.status>=400);
+  } finally {
+    fs.rmdirSync(file+'.tmp');
+  }
+  const current=(await (await request('bootstrap')).json()).data;
+  assert.equal((await jsonRequest('jobs/two',{role:'둘째'},'PATCH',otherSession)).status,200);
+  assert.equal((await jsonRequest('jobs/two',{role:'첫째'})).status,200);
+  assert.deepEqual(current,original);
+  const {users}=JSON.parse(fs.readFileSync(file));
+  assert.deepEqual(users.u.workspace.jobs.map(j=>j.role),['기획','첫째']);
+  assert.deepEqual(users.v.workspace.jobs.map(j=>j.role),['기획','둘째']);
+});
+
+test('일부 항목만 유효한 요청을 거절하면 조회와 다음 저장에 반영되지 않음',async t=>{
+  const {file}=await fixture(t,JSON.stringify(twoAccounts()));
+  const {data}=await (await jsonRequest('discovery/postings',{
+    title:'검색 기획',url:'https://example.org/job'
+  },'POST')).json();
+  const result=await jsonRequest('discovery/postings/'+data.id,{hidden:true,tags:'오류'});
+  assert.equal(result.status,400);
+  const workspace=(await (await request('bootstrap')).json()).data;
+  const next=await jsonRequest('jobs/two',{role:'기록'},'PATCH',otherSession);
+  assert.equal(next.status,200);
+  assert.equal(workspace.discovery.items[0].hidden,false);
+  assert.equal(JSON.parse(fs.readFileSync(file)).users.u.workspace.discovery.items[0].hidden,false);
+});
+
+test('원본과 연결 키는 저장 실패 뒤에도 사용 가능',async t=>{
+  const {file}=await fixture(t,JSON.stringify(twoAccounts()));
+  const pdf=Buffer.from('%PDF-local');
+  const upload=await jsonRequest('files',{name:'예시.pdf',type:'application/pdf',data:pdf.toString('base64')},'POST');
+  const {id}=(await upload.json()).data;
+  const original=fs.readFileSync(file);
+  fs.mkdirSync(file+'.tmp');
+  try {
+    for(const route of ['files/'+id,'ai-keys/fake','account']) {
+      assert.ok((await request(route,cookie,'DELETE')).status>=400);
+    }
+    assert.ok((await jsonRequest('workspace/reset',{},'POST')).status>=400);
+    assert.ok((await jsonRequest('ai-keys',{name:'미저장'},'POST')).status>=400);
+  } finally {
+    fs.rmdirSync(file+'.tmp');
+  }
+  assert.deepEqual(fs.readFileSync(file),original);
+  assert.deepEqual(Buffer.from(await (await request('files/'+id)).arrayBuffer()),pdf);
+  assert.deepEqual((await (await request('ai-keys')).json()).data.map(k=>k.id),['fake']);
+  assert.equal((await jsonRequestForTool('folio_add_career_fact',{title:'확인',category:'project'})).structuredContent.status,'review');
+});
+
+test('기존 자료를 처음 열 때 저장이 실패하면 다음 조회에서 다시 반영',async t=>{
+  const db=twoAccounts();
+  delete db.users.u.workspace.careerVaultVersion;
+  const {file}=await fixture(t,JSON.stringify(db));
+  fs.mkdirSync(file+'.tmp');
+  try {
+    assert.ok((await request('bootstrap')).status>=400);
+  } finally {
+    fs.rmdirSync(file+'.tmp');
+  }
+  assert.equal((await jsonRequest('jobs/one',{role:'두 번째'},'PATCH',otherSession)).status,200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).users.u.workspace,db.users.u.workspace);
+  assert.equal((await request('bootstrap')).status,200);
+  assert.equal(JSON.parse(fs.readFileSync(file)).users.u.workspace.careerVaultVersion,1);
+});
