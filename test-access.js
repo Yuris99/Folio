@@ -320,6 +320,28 @@ test('회사와 직무가 같은 공고는 유일한 완전 일치를 우선하�
   assert.notEqual((await save({...identity,role:'영업',deadline:post.deadline})).id,open.id);
 });
 
+test('공고 재저장은 빈칸과 생략한 값을 보존하고 ID를 지정하면 지울 수 있음',async t=>{
+  const {file}=await fixture(t,database());
+  const save=data=>callTool('folio_save_job',data);
+  const identity={company:'가상',role:'개발'};
+  const {id}=await save({...identity,description:'원문',url:'https://example.org/a',location:'서울',
+    deadline:'2099-04-01',skills:['JS'],companyAnalysis:{overview:'개요',industry:'IT',products:['제품']}});
+  const read=()=>JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.jobs.find(j=>j.id===id);
+  const before=read();
+  for (const description of ['', '   ', undefined]) {
+    assert.equal((await save({...identity,description,location:'',url:'',deadline:'',skills:[],companyAnalysis:{}})).id,id);
+    const {updatedAt,...after}=read();
+    assert.deepEqual(after,before);
+  }
+  await save({...identity,description:'새 원문',companyAnalysis:{industry:'연구'}});
+  const changed=read();
+  assert.equal(changed.description,'새 원문');
+  assert.deepEqual(changed.companyAnalysis,{...before.companyAnalysis,industry:'연구',analyzedAt:changed.companyAnalysis.analyzedAt});
+  await save({id,description:'',location:'',url:'',deadline:'',skills:[]});
+  const cleared=read();
+  assert.deepEqual([cleared.description,cleared.location,cleared.url,cleared.deadline,cleared.skills],['','','','',[]]);
+});
+
 test('작업 공간이 없는 계정은 격리하고 다른 계정과 자료 보존',async t=>{
   const db=JSON.parse(database());
   const broken={id:'missing',email:'legacy@example.org',providerId:'legacy',extra:'보존'};

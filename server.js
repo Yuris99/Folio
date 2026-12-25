@@ -556,6 +556,22 @@ function matchingJobs(jobs, payload) {
   return exact.length ? exact : partial;
 }
 
+function preserveJobFields(job, payload) {
+  const empty = value => value == null || (typeof value === 'string' && !value.trim()) ||
+    (Array.isArray(value) && !value.length);
+  for (const [key,value] of Object.entries(payload)) {
+    if (empty(value)) delete payload[key];
+  }
+  if (payload.companyAnalysis) {
+    // MCP fills omitted research fields with empty defaults and adds a timestamp.
+    const changes = Object.entries(payload.companyAnalysis).filter(([key,value]) => key !== 'analyzedAt' && !empty(value));
+    if (!changes.length) delete payload.companyAnalysis;
+    else if (job.companyAnalysis) {
+      payload.companyAnalysis = {...job.companyAnalysis,...Object.fromEntries(changes),analyzedAt:payload.companyAnalysis.analyzedAt};
+    }
+  }
+}
+
 async function api(req,res,url) {
   const method=req.method, route=url.pathname;
   if(!req.folioUser&&req.headers.authorization){
@@ -769,7 +785,7 @@ async function api(req,res,url) {
         const matches = matchingJobs(w.jobs,payload);
         if (matches.length > 1) return fail(res,409,'같은 조건의 공고가 여러 개입니다. 공고 ID를 지정해 주세요.','AMBIGUOUS_JOB');
         item = matches[0];
-        if (item && !payload.url?.trim()) delete payload.url;
+        if (item) preserveJobFields(item,payload);
       }
       if (!item) {
         const defaults = req.viaKey ? {url:'',description:'',skills:[]} : {};
