@@ -243,6 +243,26 @@ test('MCP 다음 전형은 화면 순서를 따르고 읽은 값을 저장해도
   assert.deepEqual([stored.nextProcess,stored.nextDate],['직접 입력','2099-06-01']);
 });
 
+test('MCP로 저장한 날짜는 같은 이름의 미정 단계에서만 보완하고 종료 후에도 보존',async t=>{
+  const db=JSON.parse(database());
+  const step={id:'s',name:'2차 면접',status:'예정',date:'',dateTbd:true};
+  const a=db.users.u.workspace.applications[0];
+  Object.assign(a,{status:'전형 진행',processSteps:[step]});
+  const {file}=await fixture(t,JSON.stringify(db));
+  const saved={nextProcess:step.name,nextDate:'2099-03-03'};
+  await callTool('folio_save_application',{id:a.id,...saved});
+  for (const [status,nextProcess,shownDate] of [
+    ['전형 진행',step.name,saved.nextDate],['결과 대기','결과 발표 대기',''],['불합격','인적성',saved.nextDate]
+  ]) {
+    await callTool('folio_save_application',{id:a.id,status,nextProcess,nextDate:saved.nextDate});
+    const detail=await callTool('folio_get',{section:'applications',id:a.id});
+    assert.deepEqual([detail.nextProcess,detail.nextDate],[status==='불합격' ? nextProcess : step.name,shownDate]);
+    await callTool('folio_save_application',{id:a.id,nextProcess:detail.nextProcess,nextDate:detail.nextDate});
+    const stored=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications[0];
+    assert.deepEqual([stored.nextProcess,stored.nextDate,stored.processSteps],[nextProcess,saved.nextDate,[step]]);
+  }
+});
+
 for (const via of ['화면','MCP']) test(via+'에서 전형을 편집하면 다른 단계의 저장 상태는 유지',async t=>{
   const db=JSON.parse(database());
   const steps=db.users.u.workspace.applications[0].processSteps;

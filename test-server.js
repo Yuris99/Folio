@@ -80,24 +80,24 @@ async function checkApplicationReads(callTool, cookie, userId) {
 
   // Review cases and boundary conditions. Unless specified, display the original name and date.
   const cases = [
-    ['불합격 뒤 면접', '불합격', aptitude.name, past, [done, aptitude, pending], [pending.name, '']],
+    ['불합격 뒤 면접', '불합격', aptitude.name, past, [done, aptitude, pending]],
     ['불합격 날짜 없음', '불합격', failed.name, '', [failed]],
     ['서류 불합격', '불합격', done.name, past, [done]],
     ['불합격 자동 완료', '불합격', failed.name, past, [{ ...interview, date: past }]],
-    ['불합격 날짜만', '불합격', '', past, [done, pending], [pending.name, '']],
-    ['탈락', '탈락', done.name, past, [done, pending], [pending.name, '']],
+    ['불합격 날짜만', '불합격', '', past, [done, pending]],
+    ['탈락', '탈락', done.name, past, [done, pending]],
     ...['합격', '결과 대기'].map(status => [status, status, '최종 면접', past, [{ ...done, name: '최종 면접' }]]),
     ['불합격 자유 문구', '불합격', '미제출로 종료', '', [document]],
     ['진행 자유 문구', '전형 진행', '처우협의 (확인 필요)', future, [document]],
     ['배열 밖 면접', '전형 진행', interview.name, future, [document]],
     ['날짜 없는 재면접', '전형 진행', '1차 면접', '', [{ ...done, name: '1차 면접' }, task], [task.name, '']],
-    ['동명 미정', '전형 진행', '면접', future, [sameName, { ...pending, name: '면접' }], ['면접', '']],
+    ['동명 미정', '전형 진행', '면접', future, [sameName, { ...pending, name: '면접' }]],
     ['동명 예정', '전형 진행', '면접', future, [sameName, task, { ...interview, name: '면접' }], [task.name, '']],
     ['상시', '전형 진행', document.name, past, [document]],
     ['자동 완료', '전형 진행', document.name, past, [document, interview], [interview.name, future]],
     ['새로 불합격 처리', '불합격', interview.name, future,
-      [{ ...interview, status: '완료', result: '불합격' }, { ...pending, name: '2차 면접' }], ['2차 면접', '']],
-    ['동명 진행 중', '전형 진행', '면접', past, [sameName, task, { ...pending, name: '면접', status: '진행 중' }], ['면접', '']],
+      [{ ...interview, status: '완료', result: '불합격' }, { ...pending, name: '2차 면접' }]],
+    ['동명 진행 중', '전형 진행', '면접', past, [sameName, task, { ...pending, name: '면접', status: '진행 중' }]],
     ['동명 예정 날짜 일치', '전형 진행', '면접', '', [sameName, task, { ...pending, name: '면접' }], [task.name, '']],
     ['완료 아닌 취소', '전형 진행', cancelled.name, future, [cancelled, task], [task.name, '']],
     ['취소만 남음', '전형 진행', done.name, past, [done, cancelled]],
@@ -106,8 +106,10 @@ async function checkApplicationReads(callTool, cookie, userId) {
     ['옛 기록', '전형 진행', done.name, past, []],
     ['정확한 이름만', '전형 진행', done.name + ' ', past, [done, interview], [interview.name, future]],
     ['날짜만 일치', '전형 진행', '', past, [done, interview], [interview.name, future]],
-    ['종료 뒤 비어 있음', '불합격', '', '', [document, interview], [interview.name, future]],
-    ...['포기', '마감', '합격', '결과 대기', '처우 협의', '미등록 상태'].map(status =>
+    ['종료 뒤 비어 있음', '불합격', '', '', [document, interview]],
+    ...['포기', '마감', '합격'].map(status =>
+      [status + ' 뒤 예정', status, done.name, past, [done, interview]]),
+    ...['결과 대기', '처우 협의', '미등록 상태'].map(status =>
       [status + ' 뒤 예정', status, done.name, past, [done, interview], [interview.name, future]]),
     ...['관심', '지원 준비', '작성 중', '서류 준비', '지원 완료', '서류 통과', '면접'].map(status =>
       [status + ' 뒤 예정', status, done.name, past, [done, interview], [interview.name, future]])
@@ -136,7 +138,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     nextProcess: document.name, nextDate: past, processSteps: [document, interview] })).structuredContent;
   const closed = (await callTool('folio_save_application', { id: created.id, status: '불합격' })).structuredContent;
   assert.deepEqual([closed.status, closed.nextProcess, closed.nextDate], ['불합격', document.name, past]);
-  await verify('MCP로 불합격 처리', created.id, [interview.name, future]);
+  await verify('MCP로 불합격 처리', created.id);
   for (const result of ['합격', '불합격']) {
     const { id } = (await callTool('folio_save_application', { company: '단계 넘기기 ' + result,
       role: '기획', status: '전형 진행', processSteps: [interview, task] })).structuredContent;
@@ -144,7 +146,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     const next = result === '합격' ? { name: task.name, date: '' } : null;
     assert.deepEqual(advanced.next, next);
     assert.deepEqual(summary(stored(id)), [next?.name || '', next?.name || '', '']);
-    await verify('MCP 단계 넘기기 ' + result, id, [task.name, '']);
+    await verify('MCP 단계 넘기기 ' + result, id);
   }
   await verifyBatch();
   console.log('PASS application reads and stored values:', checked);
