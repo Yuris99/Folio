@@ -541,6 +541,30 @@ async function calendarFixture(t,mode) {
   };
 }
 
+test('같은 일정의 동기화 요청 두 개가 모두 성공하고 Google에는 하나만 생성',async t=>{
+  const c=await calendarFixture(t,'POST');
+  const first=c.sync();
+  await c.paused();
+  const second=c.sync();
+  await Promise.race([second,new Promise(resolve=>setTimeout(resolve,100))]);
+  c.resume();
+  const results=await Promise.all([first,second]);
+  assert.deepEqual(results.map(r=>r.status),[200,200]);
+  assert.deepEqual(c.operations(),['token','POST','token','PATCH']);
+  assert.deepEqual(c.read().googleCalendar.eventIds,{'process:a:step':'event1'});
+});
+
+test('캘린더 인증 응답 대기 중 연결을 끊으면 일정을 보내지 않음',async t=>{
+  const c=await calendarFixture(t,'token');
+  const first=c.sync();
+  await c.paused();
+  assert.equal((await jsonRequest('calendar/disconnect',{},'POST')).status,204);
+  c.resume();
+  assert.equal((await first).status,401);
+  assert.deepEqual(c.operations(),['token']);
+  assert.equal(c.read().googleCalendar,undefined);
+});
+
 test('캘린더 동기화가 겹쳐도 계정별로 최신 일정만 한 번 생성',async t=>{
   const c=await calendarFixture(t,'POST');
   const first=c.sync();
