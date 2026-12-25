@@ -139,11 +139,32 @@ for(const [label,providerId,allowed] of [
   await callTool('folio_overview');
 });
 
+for(const [label,other,originalEmail] of [
+  ['같은 이메일',{workspace:{...workspace,applications:[]}}],
+  ['다른 계정에 작업 공간 없음',{}],
+  ['확인된 새 이메일을 다른 계정도 사용',{workspace},'first@example.org']
+]) test('Google 고유 ID로 계정 선택 · '+label,async t=>{
+  const db=JSON.parse(database());
+  const otherUser={id:'v',providerId:'other',email:googleIdentity.email,...other};
+  if (originalEmail) db.users.u.email=originalEmail;
+  db.users={v:otherUser,u:db.users.u};
+  const {res,saved}=await login(t,db,googleIdentity,googleIdentity.email);
+  assert.equal(res.status,302);
+  const sid=res.headers.get('set-cookie').match(/folio_session=([^;]+)/)[1];
+  assert.equal(saved.sessions[sid].userId,'u');
+  assert.deepEqual(saved.users.v,otherUser);
+  assert.deepEqual(saved.users.u.workspace,db.users.u.workspace);
+  assert.deepEqual(saved.users.u.aiKeys,db.users.u.aiKeys);
+  assert.deepEqual(saved.sessions.sid,db.sessions.sid);
+});
+
 for(const [label,patch,identity,allowed] of [
   ['다른 ID',db=>{db.users.u.providerId='old';},googleIdentity,''],
   ['이메일 미확인',db=>{delete db.users.u.providerId;},{...googleIdentity,email_verified:false},googleIdentity.email],
-  ['이메일 중복',db=>{db.users.v={...db.users.u,id:'v',providerId:'other'};},googleIdentity,googleIdentity.email],
-  ['이메일과 ID가 다른 계정',db=>{db.users.v={...db.users.u,id:'v',providerId:'other'};db.users.u.email='first@example.org';},googleIdentity,googleIdentity.email]
+  ['고유 ID 일치, 미확인',()=>{},{...googleIdentity,email_verified:false},googleIdentity.email],
+  ['고유 ID 일치, 목록 밖',()=>{},googleIdentity,'other@example.org'],
+  ['ID 중복',db=>{db.users.v={...db.users.u,id:'v',email:'other@example.org'};},googleIdentity,googleIdentity.email],
+  ['ID 불일치, 이메일 중복',db=>{db.users.v={...db.users.u,id:'v',providerId:'other'};},{...googleIdentity,sub:'unknown'},googleIdentity.email]
 ]) test('Google 연결 거절 '+label,async t=>{
   const db=JSON.parse(database());
   patch(db);

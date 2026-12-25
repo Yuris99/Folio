@@ -301,8 +301,8 @@ async function googleCallback(req,res,url) {
   const accounts = Object.values(db.users);
   const byId = accounts.filter(u => u.providerId === info.sub);
   const email = emailKey(info.email);
-  const byEmail = accounts.filter(u => emailKey(u.email) === email);
-  if (byId.length > 1 || byEmail.length > 1 || (byId[0] && byEmail[0] && byId[0] !== byEmail[0])) {
+  const byEmail = byId.length ? [] : accounts.filter(u => emailKey(u.email) === email);
+  if (byId.length > 1 || byEmail.length > 1) {
     return fail(res,403,'일치하는 계정이 여러 개입니다. 관리자에게 기존 계정 확인을 요청하세요.','AMBIGUOUS_ACCOUNT');
   }
   const existing = byId[0] || byEmail[0];
