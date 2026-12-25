@@ -4,17 +4,24 @@ const {spawnSync} = require('node:child_process');
 const fs = require('node:fs');
 
 function loadConfig(origin) {
-  const env = { ...process.env, FOLIO_VERCEL_API_ORIGIN:origin };
-  const command = fs.existsSync('vercel.json') ? "console.log(JSON.stringify(require('./vercel.json')))" :
-    "import('./vercel.mjs').then(({config})=>console.log(JSON.stringify(config)))";
+  const env = { ...process.env };
+  if (origin === undefined) delete env.FOLIO_VERCEL_API_ORIGIN;
+  else env.FOLIO_VERCEL_API_ORIGIN = origin;
+  const command = "import('./vercel.mjs').then(({config})=>console.log(JSON.stringify(config)))";
   return spawnSync(process.execPath,['-e',command],{cwd:__dirname,env,encoding:'utf8'});
 }
 
+test('Vercel 설정 사전 검사에 출발 경로만 있는 규칙을 노출하지 않는다',()=>{
+  // 빌드 전에는 동적 목적지가 빠진 인라인 객체도 검사하므로 규칙 전체를 함께 계산한다.
+  const source=fs.readFileSync('vercel.mjs','utf8');
+  assert.doesNotMatch(source,/["']?rewrites["']?\s*:\s*\[\s*\{/);
+});
+
 test('Vercel은 지정한 HTTPS API만 사용',()=>{
-  for(const origin of [undefined,'','http://api.example.org','https://user@api.example.org','https://api.example.org/path','https://api.example.org?x']) {
+  for(const origin of [undefined,'','  ','http://api.example.org','https://user@api.example.org','https://api.example.org/path','https://api.example.org?x','https://api.example.org#x']) {
     const result=loadConfig(origin);
     assert.notEqual(result.status,0);
-    assert.match(result.stderr,/FOLIO_VERCEL_API_ORIGIN/);
+    assert.match(result.stderr,/FOLIO_VERCEL_API_ORIGIN must be an HTTPS origin/);
   }
   const result=loadConfig('https://api.example.org/');
   assert.equal(result.status,0);
@@ -22,6 +29,10 @@ test('Vercel은 지정한 HTTPS API만 사용',()=>{
   assert.deepEqual(config.rewrites,[{source:'/api/v1/:path*',destination:'https://api.example.org/api/v1/:path*'}]);
   assert.equal(config.outputDirectory,'dist');
   assert.equal(config.buildCommand,'npm run build');
+  assert.equal(config.cleanUrls,true);
+  const other=JSON.parse(loadConfig('https://second.example.org:8443').stdout);
+  assert.deepEqual(other.rewrites,[{source:'/api/v1/:path*',destination:'https://second.example.org:8443/api/v1/:path*'}]);
+  assert.deepEqual(other.headers,config.headers);
   assert.equal(fs.existsSync('vercel.json'),false);
 });
 

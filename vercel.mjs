@@ -1,20 +1,20 @@
-const value = process.env.FOLIO_VERCEL_API_ORIGIN?.trim();
-const api = value && URL.canParse(value) ? new URL(value) : null;
-if (!api || api.protocol !== 'https:' || api.username || api.password ||
-    !/^https:\/\/[^/?#@\\\s]+\/?$/i.test(value)) {
-  throw new Error('FOLIO_VERCEL_API_ORIGIN must be an HTTPS origin without credentials, path, query or fragment.');
+// Vercel checks literal rules before the build can resolve the destination.
+function apiRewrites() {
+  const value = process.env.FOLIO_VERCEL_API_ORIGIN?.trim();
+  const api = value && URL.canParse(value) ? new URL(value) : null;
+  if (!api || api.protocol !== 'https:' || api.username || api.password ||
+      !/^https:\/\/[^/?#@\\\s]+\/?$/i.test(value)) {
+    throw new Error('FOLIO_VERCEL_API_ORIGIN must be an HTTPS origin without credentials, path, query or fragment.');
+  }
+  const source = '/api/v1/:path*';
+  return [{ source, destination: api.origin + source }];
 }
 
 export const config = {
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "cleanUrls": true,
-  "rewrites": [
-    {
-      "source": "/api/v1/:path*",
-      "destination": `${api.origin}/api/v1/:path*`
-    }
-  ],
+  "rewrites": apiRewrites(),
   "headers": [
     {
       "source": "/(.*)",
