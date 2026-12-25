@@ -170,11 +170,22 @@ function pruneExpiredSessions() {
   for(const [state,pending] of oauthStates)if(pending.expiresAt<=current)oauthStates.delete(state);
   if(Object.keys(sessions).length!==Object.keys(db.sessions).length)saveDb({...db,sessions});
 }
+function persist(operation) {
+  try {
+    return operation();
+  } catch (cause) {
+    const error = new Error('저장하지 못했습니다.', {cause});
+    error.code = 'SAVE_FAILED';
+    throw error;
+  }
+}
 function writeDb(next) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const temp = `${DB_FILE}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(next, null, 2));
-  fs.renameSync(temp, DB_FILE);
+  persist(() => {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const temp = `${DB_FILE}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify(next, null, 2));
+    fs.renameSync(temp, DB_FILE);
+  });
 }
 function saveDb(next) {
   writeDb(next);
@@ -234,7 +245,7 @@ function publicUser(user) { return { id:user.id, name:user.name, email:user.emai
 function removeUserUploads(userId) {
   const root=path.resolve(DATA_DIR,'uploads');
   const target=path.resolve(root,String(userId));
-  if(target.startsWith(`${root}${path.sep}`)&&fs.existsSync(target))fs.rmSync(target,{recursive:true,force:true});
+  if(target.startsWith(`${root}${path.sep}`)&&fs.existsSync(target))persist(()=>fs.rmSync(target,{recursive:true,force:true}));
 }
 function exportWorkspace(user) {
   const workspace=structuredClone(user.workspace);
@@ -501,7 +512,8 @@ function calendarSyncFailure(res,user,error){
     CALENDAR_API_DISABLED:[502,'Google Cloud 프로젝트에서 Google Calendar API가 꺼져 있습니다. API 라이브러리에서 사용 설정해 주세요.']
   }[error?.message];
   const [status,message]=known||[502,'Google Calendar 동기화에 실패했습니다. 잠시 후 다시 시도해 주세요.'];
-  return fail(res,status,message,error?.message||'CALENDAR_SYNC_FAILED',{connected:Boolean(user.googleCalendar?.refreshToken),reason:error?.reason||error?.message||'UNKNOWN',status:error?.status});
+  const code=known ? error.message : 'CALENDAR_SYNC_FAILED';
+  return fail(res,status,message,code,{connected:Boolean(user.googleCalendar?.refreshToken),reason:known && error.reason || code,status:error?.status});
 }
 
 const careerCategories=new Set(['profile','education','experience','project','skill','certification','language','activity','other']);
@@ -652,7 +664,10 @@ async function api(req,res,url) {
   if (!reading && getUser(req) !== user) return fail(res,401,'로그인이 필요합니다.','UNAUTHENTICATED');
   if(method==='POST'&&route==='/api/v1/calendar/sync'){
     try{return ok(res,await queueCalendarSync(user));}
-    catch(error){console.error(error);return calendarSyncFailure(res,user,error);}
+    catch(error){
+      if(error.code==='SAVE_FAILED')throw error;
+      return calendarSyncFailure(res,user,error);
+    }
   }
   const jobWrite = (method === 'POST' && route === '/api/v1/jobs') ||
     (method === 'PATCH' && /^\/api\/v1\/jobs\/[^/]+$/.test(route));
@@ -736,7 +751,8 @@ async function api(req,res,url) {
       }
     }catch(error){
       const messages={INVALID_POSTING:'공고 제목, 올바른 URL, 마감일(YYYY-MM-DD), 평가 단계(1~5), 평점(0~5), 링크 주소를 확인해 주세요.',INVALID_DECISION:'등록 또는 거절을 선택해 주세요.'};
-      return fail(res,400,messages[error.message]||'입력 형식을 확인해 주세요.',error.message);
+      if(!Object.hasOwn(messages,error.message))throw error;
+      return fail(res,400,messages[error.message],error.message);
     }
   }
   if(route==='/api/v1/watch-companies'||route.startsWith('/api/v1/watch-companies/')){
@@ -851,7 +867,7 @@ async function api(req,res,url) {
     const fileIndex=source.attachmentId ? (w.attachments||[]).findIndex(x=>x.id===source.attachmentId) : -1;
     const [file]=fileIndex>=0 ? w.attachments.splice(fileIndex,1) : [];
     saveWorkspace();
-    if(file)fs.rmSync(path.join(DATA_DIR,'uploads',user.id,file.storageName),{force:true});
+    if(file)persist(()=>fs.rmSync(path.join(DATA_DIR,'uploads',user.id,file.storageName),{force:true}));
     res.writeHead(204);return res.end();
   }
   if(method==='POST'&&route==='/api/v1/career-facts'){
@@ -924,20 +940,20 @@ async function api(req,res,url) {
     }
     const detectedType=buffer.subarray(0,5).toString()==='%PDF-'?'application/pdf':buffer.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))?'image/png':buffer[0]===255&&buffer[1]===216?'image/jpeg':buffer.subarray(0,3).toString()==='GIF'?'image/gif':buffer.subarray(0,4).toString()==='RIFF'&&buffer.subarray(8,12).toString()==='WEBP'?'image/webp':buffer.subarray(0,2).toString()==='BM'?'image/bmp':'';
     if(!detectedType)return fail(res,415,'파일 내용이 올바르지 않습니다.','INVALID_FILE_CONTENT');
-    const id=uid(),storageName=`${id}.bin`,dir=path.join(DATA_DIR,'uploads',user.id);fs.mkdirSync(dir,{recursive:true});
+    const id=uid(),storageName=`${id}.bin`,dir=path.join(DATA_DIR,'uploads',user.id);persist(()=>fs.mkdirSync(dir,{recursive:true}));
     const item={id,name:String(payload.name).slice(0,200),type:detectedType,size:buffer.length,storageName,createdAt:now()};w.attachments=w.attachments||[];w.attachments.push(item);
     const filePath=path.join(dir,storageName);
     try {
-      fs.writeFileSync(filePath,buffer);
+      persist(()=>fs.writeFileSync(filePath,buffer));
       saveWorkspace();
     } catch (error) {
-      fs.rmSync(filePath,{force:true});
+      persist(()=>fs.rmSync(filePath,{force:true}));
       throw error;
     }
     return ok(res,item,201);
   }
   if(fileMatch&&method==='PATCH'){const item=(w.attachments||[]).find(x=>x.id===fileMatch[1]);if(!item)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const name=String(payload.name||'').trim().slice(0,200);if(!name)return fail(res,400,'파일 이름을 입력해 주세요.','INVALID_FILE_NAME');item.name=name;item.updatedAt=now();saveWorkspace();return ok(res,item);}
-  if(fileMatch&&method==='DELETE'){const index=(w.attachments||[]).findIndex(x=>x.id===fileMatch[1]);if(index<0)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.attachments.splice(index,1);const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);saveWorkspace();fs.rmSync(filePath,{force:true});res.writeHead(204);return res.end();}
+  if(fileMatch&&method==='DELETE'){const index=(w.attachments||[]).findIndex(x=>x.id===fileMatch[1]);if(index<0)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.attachments.splice(index,1);const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);saveWorkspace();persist(()=>fs.rmSync(filePath,{force:true}));res.writeHead(204);return res.end();}
   const advanceMatch=route.match(/^\/api\/v1\/applications\/([^/]+)\/advance$/);
   if(advanceMatch&&method==='POST'){
     const item=w.applications.find(x=>x.id===advanceMatch[1]);if(!item)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');
@@ -1032,6 +1048,7 @@ const server=http.createServer((req,res)=>{
   handleRequest(req,res).catch(error => {
     if (res.destroyed || res.writableEnded) return;
     if (res.headersSent) return res.destroy();
+    if (error.code === 'SAVE_FAILED') return fail(res,500,'저장하지 못했습니다.','SAVE_FAILED');
     const large = error?.message === 'PAYLOAD_TOO_LARGE';
     const message = large ? '요청 용량이 너무 큽니다. 파일은 100MB 이하여야 합니다.' :
       error?.message === 'INVALID_JSON' ? 'JSON 형식이 올바르지 않습니다.' : '요청을 확인해 주세요.';
@@ -1039,7 +1056,10 @@ const server=http.createServer((req,res)=>{
   });
 });
 pruneExpiredSessions();
-const sessionCleanup=setInterval(pruneExpiredSessions,60*60_000);sessionCleanup.unref();
+const sessionCleanup=setInterval(()=>{
+  try { pruneExpiredSessions(); }
+  catch (error) { console.error('Session cleanup failed',error); }
+},60*60_000);sessionCleanup.unref();
 server.listen(PORT,IS_PROD && process.env.FOLIO_TEST !== '1' ? undefined : '127.0.0.1',()=>{
   if(IS_PROD && !allowedEmails.size) console.warn('FOLIO_ALLOWED_EMAILS is unset. All verified Google accounts can sign in.');
   console.log(`Folio is running at http://localhost:${PORT}`);

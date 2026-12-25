@@ -648,7 +648,8 @@ test('파일 저장 실패 뒤 두 계정 모두 마지막 성공 상태에서 �
   fs.mkdirSync(file+'.tmp');
   try {
     const failed=await jsonRequest('jobs/one',{role:'미저장'});
-    assert.ok(failed.status>=400);
+    assert.equal(failed.status,500);
+    assert.deepEqual(await failed.json(),{message:'저장하지 못했습니다.',code:'SAVE_FAILED'});
   } finally {
     fs.rmdirSync(file+'.tmp');
   }
@@ -659,6 +660,37 @@ test('파일 저장 실패 뒤 두 계정 모두 마지막 성공 상태에서 �
   const {users}=JSON.parse(fs.readFileSync(file));
   assert.deepEqual(users.u.workspace.jobs.map(j=>j.role),['기획','첫째']);
   assert.deepEqual(users.v.workspace.jobs.map(j=>j.role),['기획','둘째']);
+});
+
+test('저장 오류 응답은 경로 없이 화면과 MCP에 전달',async t=>{
+  const db=twoAccounts();
+  db.users.u.googleCalendar={refreshToken:'fixture',eventIds:{}};
+  db.users.u.aiKeys[0].lastUsedAt='2099-01-01';
+  const {file}=await fixture(t,JSON.stringify(db));
+  const upload=()=>jsonRequest('files',{name:'모의.pdf',type:'application/pdf',data:Buffer.from('%PDF-local').toString('base64')},'POST');
+  const uploadDir=path.join(path.dirname(file),'uploads');
+  fs.writeFileSync(uploadDir,'');
+  const failed=await upload();
+  assert.equal(failed.status,500);
+  assert.deepEqual(await failed.json(),{message:'저장하지 못했습니다.',code:'SAVE_FAILED'});
+  fs.unlinkSync(uploadDir);
+  fs.mkdirSync(file+'.tmp');
+  for(const [route,data] of [
+    ['discovery/postings',{title:'모의',url:'https://example.org/job'}],
+    ['watch-companies',{name:'모의'}],['calendar/sync',{}],['auth/logout',{}]
+  ]){
+    const res=await jsonRequest(route,data,'POST');
+    assert.equal(res.status,500,route);
+    assert.deepEqual(await res.json(),{message:'저장하지 못했습니다.',code:'SAVE_FAILED'});
+  }
+  const res=await jsonRequest('mcp',{jsonrpc:'2.0',id:12,method:'tools/call',params:{
+    name:'folio_add_career_fact',arguments:{title:'모의',category:'project'}
+  }},'POST',bearer);
+  assert.equal(res.status,500);
+  assert.deepEqual(await res.json(),{jsonrpc:'2.0',id:12,error:{code:-32603,message:'저장하지 못했습니다.'}});
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)),db);
+  fs.rmdirSync(file+'.tmp');
+  assert.equal((await upload()).status,201);
 });
 
 test('일부 항목만 유효한 요청을 거절하면 조회와 다음 저장에 반영되지 않음',async t=>{
