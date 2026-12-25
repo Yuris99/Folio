@@ -345,17 +345,50 @@ async function googleCalendarStart(req,res,url,user){
   res.writeHead(302,{Location:`https://accounts.google.com/o/oauth2/v2/auth?${params}`});res.end();
 }
 
-async function calendarAccessToken(user){
-  const refreshToken=user.googleCalendar?.refreshToken;if(!refreshToken)throw new Error('CALENDAR_NOT_CONNECTED');
-  const response=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:GOOGLE_CLIENT_ID,client_secret:GOOGLE_CLIENT_SECRET,refresh_token:refreshToken,grant_type:'refresh_token'})});
-  if(!response.ok){
-    const body=await response.json().catch(()=>null);
-    // invalid_grant: 권한 철회 또는 테스트 모드 앱의 7일 만료. 끊긴 연결을 '연결됨'으로 남겨 두지 않습니다.
-    if(body?.error==='invalid_grant'){saveUser(user,{googleCalendar:{...user.googleCalendar,refreshToken:undefined}});}
-    const error=new Error('CALENDAR_TOKEN_FAILED');error.status=response.status;error.reason=body?.error;throw error;
+const calendarQueue = new WeakMap();
+async function queueCalendarSync(user) {
+  const previous = calendarQueue.get(user) || Promise.resolve();
+  const current = previous.catch(() => {}).then(() => syncGoogleCalendar(user));
+  calendarQueue.set(user, current);
+  try {
+    return await current;
+  } finally {
+    if (calendarQueue.get(user) === current) calendarQueue.delete(user);
   }
-  const tokens=await response.json();
-  if(tokens.scope&&!String(tokens.scope).split(' ').includes(CALENDAR_SCOPE)){saveUser(user,{googleCalendar:{...user.googleCalendar,refreshToken:undefined}});throw new Error('CALENDAR_SCOPE_MISSING');}
+}
+
+function checkCalendarConnection(user, connection) {
+  if (!connection?.refreshToken || db.users[user.id] !== user || user.googleCalendar !== connection) {
+    throw new Error('CALENDAR_NOT_CONNECTED');
+  }
+}
+
+async function calendarRequest(url, options) {
+  // Bound both the connection and the response body for each Google call.
+  const signal = AbortSignal.timeout(12_000);
+  const expired = new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), {once:true});
+  });
+  const response = await Promise.race([fetch(url, {...options,signal}), expired]);
+  const {ok, status} = response;
+  if (ok && options.method !== 'POST') {
+    if (response.body) await Promise.race([response.body.cancel(), expired]);
+    return {ok,status};
+  }
+  const data = await Promise.race([response.json().catch(()=>null), expired]);
+  return {ok,status,data};
+}
+
+async function calendarAccessToken(user, connection) {
+  const response=await calendarRequest('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:GOOGLE_CLIENT_ID,client_secret:GOOGLE_CLIENT_SECRET,refresh_token:connection.refreshToken,grant_type:'refresh_token'})});
+  checkCalendarConnection(user,connection);
+  const tokens=response.data;
+  if(!response.ok){
+    if(tokens?.error==='invalid_grant')saveUser(user,{googleCalendar:{...connection,refreshToken:undefined}});
+    const error=new Error('CALENDAR_TOKEN_FAILED');error.status=response.status;error.reason=tokens?.error;throw error;
+  }
+  if(!tokens?.access_token)throw new Error('CALENDAR_TOKEN_FAILED');
+  if(tokens.scope&&!String(tokens.scope).split(' ').includes(CALENDAR_SCOPE)){saveUser(user,{googleCalendar:{...connection,refreshToken:undefined}});throw new Error('CALENDAR_SCOPE_MISSING');}
   return tokens.access_token;
 }
 
@@ -392,23 +425,48 @@ function folioCalendarEvents(workspace){
   return {events:result,invalid};
 }
 
-async function googleCalendarFailure(response){
-  const body=await response.json().catch(()=>null);return body?.error?.errors?.[0]?.reason||body?.error?.status||String(response.status);
+function googleCalendarFailure({data,status}){
+  return data?.error?.errors?.[0]?.reason||data?.error?.status||String(status);
 }
 
 async function syncGoogleCalendar(user){
-  const token=await calendarAccessToken(user),connection=user.googleCalendar,eventIds={...connection.eventIds},built=folioCalendarEvents(user.workspace),events=built.events,active=new Set(events.map(item=>item.key));let created=0,updated=0,removed=0,failed=0;const failures=[];
+  const connection=user.googleCalendar;
+  checkCalendarConnection(user,connection);
+  const token=await calendarAccessToken(user,connection);
+  const eventIds={...connection.eventIds}, built=folioCalendarEvents(user.workspace);
+  const events=built.events, active=new Set(events.map(item=>item.key));
+  let created=0,updated=0,removed=0,failed=0;
+  const failures=[];
   const headers={Authorization:`Bearer ${token}`,'Content-Type':'application/json'};
-  await Promise.all(Object.entries(eventIds).filter(([key])=>!active.has(key)).map(async([key,eventId])=>{try{const response=await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,{method:'DELETE',headers});if(response.ok||[404,410].includes(response.status)){delete eventIds[key];removed++;return;}failed++;failures.push(`${key}:delete:${await googleCalendarFailure(response)}`);}catch(error){failed++;failures.push(`${key}:delete:network`);}}));
-  await Promise.all(events.map(async({key,...source})=>{const event={...source,extendedProperties:{private:{folioKey:key}}};let eventId=eventIds[key],response;
-    try{if(eventId)response=await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,{method:'PATCH',headers,body:JSON.stringify(event)});
-      if(!eventId||[404,410].includes(response.status)){response=await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events',{method:'POST',headers,body:JSON.stringify(event)});if(response.ok){eventIds[key]=(await response.json()).id;created++;}}
-      else if(response.ok)updated++;
-      if(!response.ok){failed++;failures.push(`${key}:${await googleCalendarFailure(response)}`);}
-    }catch(error){failed++;failures.push(`${key}:network`);}
+  const endpoint='https://www.googleapis.com/calendar/v3/calendars/primary/events';
+  const eventUrl=id=>endpoint+'/'+encodeURIComponent(id);
+  await Promise.all(Object.entries(eventIds).filter(([key])=>!active.has(key)).map(async([key,eventId])=>{
+    try{
+      const response=await calendarRequest(eventUrl(eventId),{method:'DELETE',headers});
+      if(response.ok||[404,410].includes(response.status)){delete eventIds[key];removed++;return;}
+      failed++;failures.push(`${key}:delete:${googleCalendarFailure(response)}`);
+    }catch{failed++;failures.push(`${key}:delete:network`);}
   }));
+  checkCalendarConnection(user,connection);
+  await Promise.all(events.map(async({key,...source})=>{
+    const body=JSON.stringify({...source,extendedProperties:{private:{folioKey:key}}});
+    const eventId=eventIds[key];
+    try{
+      let response;
+      if(eventId)response=await calendarRequest(eventUrl(eventId),{method:'PATCH',headers,body});
+      if(!eventId||[404,410].includes(response.status)){
+        checkCalendarConnection(user,connection);
+        response=await calendarRequest(endpoint,{method:'POST',headers,body});
+        if(response.ok){
+          if(!response.data?.id)throw new Error('MISSING_EVENT_ID');
+          eventIds[key]=response.data.id;created++;
+        }
+      }else if(response.ok)updated++;
+      if(!response.ok){failed++;failures.push(`${key}:${googleCalendarFailure(response)}`);}
+    }catch{failed++;failures.push(`${key}:network`);}
+  }));
+  checkCalendarConnection(user,connection);
   const lastSyncedAt=now();
-  if (user.googleCalendar !== connection) throw new Error('CALENDAR_NOT_CONNECTED');
   saveUser(user,{googleCalendar:{...connection,eventIds,lastSyncedAt}});
   // 모든 요청이 같은 이유로 실패하면 개별 일정이 아니라 설정 문제입니다.
   if(events.length&&failed===events.length&&failures.every(item=>/accessNotConfigured|SERVICE_DISABLED/.test(item)))throw new Error('CALENDAR_API_DISABLED');
@@ -574,7 +632,7 @@ async function api(req,res,url) {
   const payload = reading ? {} : await body(req);
   if (!reading && getUser(req) !== user) return fail(res,401,'로그인이 필요합니다.','UNAUTHENTICATED');
   if(method==='POST'&&route==='/api/v1/calendar/sync'){
-    try{return ok(res,await syncGoogleCalendar(user));}
+    try{return ok(res,await queueCalendarSync(user));}
     catch(error){console.error(error);return calendarSyncFailure(res,user,error);}
   }
   const jobWrite = (method === 'POST' && route === '/api/v1/jobs') ||

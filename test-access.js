@@ -455,6 +455,84 @@ function twoAccounts() {
 }
 const otherSession={Cookie:'folio_session=second'};
 
+async function calendarFixture(t,mode) {
+  const db=twoAccounts();
+  db.users.v.workspace.applications=[];
+  db.users.u.workspace.interviews=[];
+  db.users.u.workspace.applications[0].processSteps[0].date='2099-01-01';
+  for(const user of Object.values(db.users))user.googleCalendar={refreshToken:user.id,eventIds:{}};
+  if(mode==='DELETE')db.users.u.googleCalendar.eventIds['process:a:step']='prior';
+  const {file}=await fixture(t,JSON.stringify(db),{TEST_CALENDAR:mode});
+  const marker=name=>path.join(path.dirname(file),name);
+  return {
+    sync:(session=cookie)=>jsonRequest('calendar/sync',{},'POST',session),
+    async paused(){
+      for(let i=0;i<300;i++){
+        if(fs.existsSync(marker('paused')))return;
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      assert.fail('가짜 응답 대기 시간 초과');
+    },
+    resume:()=>fs.writeFileSync(marker('resume'),''),
+    operations:()=>fs.readFileSync(marker('operations'),'utf8').trim().split('\n'),
+    read:()=>JSON.parse(fs.readFileSync(file)).users.u,
+    original:db.users.u.workspace.applications[0]
+  };
+}
+
+test('캘린더 동기화가 겹쳐도 계정별로 최신 일정만 한 번 생성',async t=>{
+  const c=await calendarFixture(t,'POST');
+  const first=c.sync();
+  await c.paused();
+  const second=c.sync();
+  assert.equal((await c.sync(otherSession)).status,200);
+  assert.deepEqual(c.operations(),['token','POST','token']);
+  assert.equal((await jsonRequest('interviews',{company:'모의',date:'2099-02-02'},'POST')).status,201);
+  c.resume();
+  const results=await Promise.all([first,second]);
+  assert.deepEqual(results.map(r=>r.status),[200,200]);
+  assert.equal((await results[1].json()).data.total,2);
+  assert.equal((await c.sync()).status,200);
+  assert.equal(c.operations().filter(op=>op==='POST').length,2);
+  assert.equal(Object.keys(c.read().googleCalendar.eventIds).length,2);
+});
+
+test('전형을 넘기고 곧바로 되돌리면 캘린더에 현재 단계만 남음',async t=>{
+  const c=await calendarFixture(t,'DELETE');
+  assert.equal((await jsonRequest('applications/a/advance',{},'POST')).status,200);
+  const first=c.sync();
+  await c.paused();
+  assert.equal((await jsonRequest('applications/a',{...c.original,status:'전형 진행'})).status,200);
+  const second=c.sync();
+  c.resume();
+  assert.deepEqual((await Promise.all([first,second])).map(r=>r.status),[200,200]);
+  assert.deepEqual(c.operations(),['token','DELETE','token','POST']);
+  assert.deepEqual(c.read().googleCalendar.eventIds,{'process:a:step':'event1'});
+});
+
+for(const action of ['연결 해제','계정 삭제'])test('캘린더 동기화 도중 '+action,async t=>{
+  const c=await calendarFixture(t,'POST');
+  const first=c.sync();
+  await c.paused();
+  const second=c.sync();
+  const disconnect=action==='연결 해제';
+  assert.equal((await (disconnect?jsonRequest('calendar/disconnect',{},'POST'):request('account',cookie,'DELETE'))).status,204);
+  c.resume();
+  assert.deepEqual((await Promise.all([first,second])).map(r=>r.status),[401,401]);
+  assert.equal(c.read()?.googleCalendar,undefined);
+  assert.deepEqual(c.operations(),['token','POST']);
+});
+
+for(const mode of ['timeout','fail'])test('앞 동기화 오류 후 대기 중인 요청 처리 · '+mode,async t=>{
+  const c=await calendarFixture(t,mode);
+  const first=c.sync();
+  await c.paused();
+  const second=c.sync();
+  c.resume();
+  assert.deepEqual((await Promise.all([first,second])).map(r=>r.status),[502,200]);
+  assert.equal(c.operations().filter(op=>op==='POST').length,1);
+});
+
 test('이전 커리어 원본과 검토 기록을 보존하고 첨부와 제안을 계정별로 구분',async t=>{
   const db=twoAccounts();
   const oldSource={id:'old',type:'resume',name:'이전 이력서',rawText:'보관할 원문',status:'review',extractedAt:'2025-04-02'};
