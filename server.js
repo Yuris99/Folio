@@ -540,14 +540,20 @@ function advanceApplication(item,payload) {
 
 function matchingJobs(jobs, payload) {
   const label = value => String(value || '').trim().replace(/\s+/g,' ').toLowerCase();
-  const url = String(payload.url || '').trim();
-  const deadline = payload.alwaysOpen ? '' : String(payload.deadline || '').trim();
-  return jobs.filter(job => {
-    const due = job.alwaysOpen ? '' : String(job.deadline || '').trim();
-    if (url) return String(job.url || '').trim() === url &&
-      ((payload.deadline === undefined && payload.alwaysOpen === undefined) || due === deadline);
-    return label(job.company) === label(payload.company) && label(job.role) === label(payload.role) && due === deadline;
-  });
+  const address = job => String(job.url || '').trim();
+  const due = job => job.alwaysOpen ? '상시' : String(job.deadline || '').trim();
+  const company = label(payload.company), role = label(payload.role);
+  const url = address(payload), deadline = due(payload);
+  const exact = [], partial = [];
+  for (const job of jobs) {
+    if (label(job.company) !== company || label(job.role) !== role) continue;
+    const savedUrl = address(job), savedDue = due(job);
+    if (url && savedUrl && url !== savedUrl) continue;
+    if (deadline && savedDue && deadline !== savedDue) continue;
+    if (url === savedUrl && deadline === savedDue) exact.push(job);
+    else partial.push(job);
+  }
+  return exact.length ? exact : partial;
 }
 
 async function api(req,res,url) {

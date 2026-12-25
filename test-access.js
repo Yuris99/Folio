@@ -280,6 +280,46 @@ test('MCP 공고 반복 저장, 다른 공고 구별 및 모호한 대상 보호
   assert.deepEqual(jobs(),before);
 });
 
+for (const [label,change] of [
+  ['직무가 다름',{role:'데이터 분석'}],
+  ['회사가 다름',{company:'다른 모의'}],
+  ['직무가 다르고 마감 생략',{role:'데이터 분석',deadline:undefined}]
+]) test('공용 채용 주소의 지원과 원문 보존 · '+label, async t=>{
+  const db=JSON.parse(database());
+  const w=db.users.u.workspace;
+  const post={company:'가상',role:'개발',url:'https://example.org/jobs',deadline:'2099-03-01'};
+  Object.assign(w.jobs[1],post,{description:'첫 원문',pageContent:'메모',companyAnalysis:{overview:'기존 분석'}});
+  w.applications[0].memo='지원 메모';
+  const {file}=await fixture(t,JSON.stringify(db));
+  const added=await callTool('folio_save_job',{...post,...change,description:'다른 원문'});
+  assert.notEqual(added.id,'two');
+  const after=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace;
+  assert.deepEqual(after.applications,w.applications);
+  assert.deepEqual(after.jobs.find(j=>j.id===after.applications[0].jobId),w.jobs[1]);
+  assert.equal(after.jobs.find(j=>j.id===added.id).companyAnalysis,undefined);
+  assert.equal((await callTool('folio_save_job',{...post,location:'서울'})).id,'two');
+});
+
+test('회사와 직무가 같은 공고는 유일한 완전 일치를 우선하고 모호하면 보존',async t=>{
+  const db=JSON.parse(database());
+  const identity={company:'모의',role:'기획'};
+  const post={...identity,url:'https://example.org/a',deadline:'2099-03-01'};
+  Object.assign(db.users.u.workspace.jobs[1],post);
+  const {file}=await fixture(t,JSON.stringify(db));
+  const read=()=>JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.jobs;
+  const save=args=>callTool('folio_save_job',args);
+  assert.equal((await save({...post,location:'서울'})).id,'two');
+  assert.equal((await save(identity)).id,'one');
+  const before=read();
+  const result=await jsonRequestForTool('folio_save_job',{...identity,url:post.url,description:'모호'});
+  assert.equal(result.isError,true);
+  assert.deepEqual(read(),before);
+  const missing=await save({company:'새 모의',role:'기획'});
+  assert.equal((await save({...post,company:missing.company})).id,missing.id);
+  const open=await save({...identity,role:'영업',alwaysOpen:true});
+  assert.notEqual((await save({...identity,role:'영업',deadline:post.deadline})).id,open.id);
+});
+
 test('작업 공간이 없는 계정은 격리하고 다른 계정과 자료 보존',async t=>{
   const db=JSON.parse(database());
   const broken={id:'missing',email:'legacy@example.org',providerId:'legacy',extra:'보존'};
