@@ -258,6 +258,26 @@ function origin(req) { return APP_ORIGIN || `${req.headers['x-forwarded-proto'] 
 function googleRedirectUri(req) { return GOOGLE_REDIRECT_URI || `${origin(req)}/api/v1/auth/google/callback`; }
 function safeReturnTo(value, req) { try { const url=new URL(value||'/',origin(req)); return url.origin===origin(req)?url.href:`${origin(req)}/`; } catch { return `${origin(req)}/`; } }
 
+const OAUTH_TTL_SECONDS = 600;
+function oauthCookieName(state) {
+  return (IS_PROD ? '__Host-' : '') + 'folio_oauth_' + state;
+}
+function oauthCookie(state, nonce) {
+  return `${oauthCookieName(state)}=${nonce}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${nonce ? OAUTH_TTL_SECONDS : 0}${IS_PROD ? '; Secure' : ''}`;
+}
+function startOAuth(req,res,pending,options) {
+  const random = bytes => crypto.randomBytes(bytes).toString('base64url');
+  const state=random(24), verifier=random(48), nonce=random(32);
+  const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
+  oauthStates.set(state,{...pending,verifier,nonce,expiresAt:Date.now()+OAUTH_TTL_SECONDS*1000});
+  const params=new URLSearchParams({
+    client_id:GOOGLE_CLIENT_ID,redirect_uri:googleRedirectUri(req),response_type:'code',
+    state,code_challenge:challenge,code_challenge_method:'S256',...options
+  });
+  res.writeHead(302,{Location:`https://accounts.google.com/o/oauth2/v2/auth?${params}`,'Set-Cookie':oauthCookie(state,nonce)});
+  res.end();
+}
+
 async function googleStart(req,res,url) {
   const returnTo=safeReturnTo(url.searchParams.get('returnTo'),req);
   if (demoEnabled) {
@@ -270,12 +290,7 @@ async function googleStart(req,res,url) {
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
     return fail(res,503,'Google OAuth 환경 변수가 설정되지 않았습니다.','GOOGLE_AUTH_NOT_CONFIGURED');
   }
-  const state=crypto.randomBytes(24).toString('base64url');
-  const verifier=crypto.randomBytes(48).toString('base64url');
-  const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
-  oauthStates.set(state,{returnTo,verifier,expiresAt:Date.now()+10*60_000});
-  const params=new URLSearchParams({client_id:GOOGLE_CLIENT_ID,redirect_uri:googleRedirectUri(req),response_type:'code',scope:'openid email profile',state,code_challenge:challenge,code_challenge_method:'S256',prompt:'select_account'});
-  res.writeHead(302,{Location:`https://accounts.google.com/o/oauth2/v2/auth?${params}`}); res.end();
+  return startOAuth(req,res,{returnTo},{scope:'openid email profile',prompt:'select_account'});
 }
 // 캘린더 연결 결과는 JSON 대신 원래 화면으로 돌려보내고 ?calendar=<결과> 로 알려 줍니다.
 function redirectWithCalendarResult(res,returnTo,result){
@@ -284,9 +299,16 @@ function redirectWithCalendarResult(res,returnTo,result){
   res.writeHead(302,{Location:location});res.end();
 }
 async function googleCallback(req,res,url) {
-  const state=url.searchParams.get('state'), code=url.searchParams.get('code'), pending=oauthStates.get(state); oauthStates.delete(state);
-  const calendar=pending?.kind==='calendar';
-  if(!pending || pending.expiresAt<Date.now()) return fail(res,400,'유효하지 않은 로그인 요청입니다. 다시 시도해 주세요.','INVALID_OAUTH_STATE');
+  const state=url.searchParams.get('state'), code=url.searchParams.get('code'), pending=oauthStates.get(state);
+  if(!pending || pending.expiresAt<=Date.now() || cookies(req)[oauthCookieName(state)]!==pending.nonce) {
+    return fail(res,400,'요청을 시작한 브라우저에서 다시 시도해 주세요.','INVALID_OAUTH_STATE');
+  }
+  oauthStates.delete(state);
+  res.setHeader('Set-Cookie',oauthCookie(state,''));
+  const calendar=pending.kind==='calendar';
+  const calendarUser=calendar && getUser(req);
+  const changedAccount=()=>fail(res,403,'처음 로그인한 계정에서 캘린더 연결을 다시 시작해 주세요.','CALENDAR_ACCOUNT_CHANGED');
+  if(calendar && calendarUser?.id!==pending.userId)return changedAccount();
   if(url.searchParams.get('error')||!code){
     if(calendar)return redirectWithCalendarResult(res,pending.returnTo,url.searchParams.get('error')==='access_denied'?'denied':'failed');
     return fail(res,400,'Google 로그인이 취소되었습니다.','OAUTH_CANCELLED');
@@ -299,8 +321,8 @@ async function googleCallback(req,res,url) {
   }
   const tokens=await tokenRes.json();
   if(calendar){
-    const user=db.users[pending.userId];
-    if(!user)return fail(res,401,'로그인 세션을 찾을 수 없습니다.','UNAUTHENTICATED');
+    const user=getUser(req);
+    if(!user || user!==calendarUser)return changedAccount();
     // 세분화된 동의 화면에서 캘린더 체크박스를 끄면 토큰은 오지만 권한이 없습니다.
     if(!String(tokens.scope||'').split(' ').includes(CALENDAR_SCOPE))return redirectWithCalendarResult(res,pending.returnTo,'scope');
     const refreshToken=tokens.refresh_token||user.googleCalendar?.refreshToken||'';
@@ -329,20 +351,17 @@ async function googleCallback(req,res,url) {
   const user=upsertUser({providerId:info.sub,name:info.name||info.email,email:info.email,avatarUrl:info.picture},existing);
   if (!user) return fail(res,...workspaceUnavailable);
   const session=createSession(user.id);
-  res.writeHead(302,{Location:pending.returnTo,'Set-Cookie':sessionCookie(session)}); res.end();
+  res.appendHeader('Set-Cookie',sessionCookie(session));
+  res.writeHead(302,{Location:pending.returnTo}); res.end();
 }
 
 const CALENDAR_SCOPE='https://www.googleapis.com/auth/calendar.events';
 async function googleCalendarStart(req,res,url,user){
   const returnTo=safeReturnTo(url.searchParams.get('returnTo'),req);
   if(!GOOGLE_CLIENT_ID||!GOOGLE_CLIENT_SECRET)return redirectWithCalendarResult(res,returnTo,'not-configured');
-  const state=crypto.randomBytes(24).toString('base64url'),verifier=crypto.randomBytes(48).toString('base64url');
-  const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
-  oauthStates.set(state,{kind:'calendar',userId:user.id,returnTo,verifier,expiresAt:Date.now()+10*60_000});
-  // 로그인한 계정을 미리 골라 두어 다른 계정에 연결되는 실수를 줄입니다.
-  const params=new URLSearchParams({client_id:GOOGLE_CLIENT_ID,redirect_uri:googleRedirectUri(req),response_type:'code',scope:CALENDAR_SCOPE,state,code_challenge:challenge,code_challenge_method:'S256',access_type:'offline',prompt:'consent',include_granted_scopes:'true'});
-  if(user.email&&!user.email.endsWith('@folio.local'))params.set('login_hint',user.email);
-  res.writeHead(302,{Location:`https://accounts.google.com/o/oauth2/v2/auth?${params}`});res.end();
+  const options={scope:CALENDAR_SCOPE,access_type:'offline',prompt:'consent',include_granted_scopes:'true'};
+  if(user.email&&!user.email.endsWith('@folio.local'))options.login_hint=user.email;
+  return startOAuth(req,res,{kind:'calendar',userId:user.id,returnTo},options);
 }
 
 const calendarQueue = new WeakMap();

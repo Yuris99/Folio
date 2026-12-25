@@ -23,7 +23,9 @@ globalThis.fetch = async (url, options = {}) => {
       if (mode === 'fail') throw new Error('fixture');
     }
   }
-  if (target.hostname === 'oauth2.googleapis.com') return ok({access_token:'fixture'});
+  if (target.hostname === 'oauth2.googleapis.com') return ok({
+    access_token:'fixture',refresh_token:'fixture-refresh',scope:'https://www.googleapis.com/auth/calendar.events'
+  });
   if (target.pathname.endsWith('/userinfo')) return ok(JSON.parse(process.env.TEST_IDENTITY));
   if (target.hostname === 'www.googleapis.com' && target.pathname.startsWith('/calendar/')) {
     return options.method === 'DELETE' ? new Response(null,{status:204}) : ok({id:'event'+(++nextId)});

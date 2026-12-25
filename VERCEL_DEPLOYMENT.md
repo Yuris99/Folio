@@ -8,4 +8,6 @@ Vercel은 선택 사항입니다. 한 PC에서만 쓰면 [기본 설치](README.
 4. `vercel.mjs`가 빌드 시 값을 검사하고 `/api/v1/:path*`를 같은 경로로 전달합니다. 값이 없거나 형식이 잘못되면 설정 평가가 실패합니다. 로컬의 일반 `npm run build`에는 이 변수가 필요 없습니다.
 5. 별도 Preview에서 가짜 자료로 요청 목적지와 쿠키, 로그인, 첨부 제한, 내보내기, MCP와 내장 글꼴을 확인한 뒤 운영에 반영합니다. 문제가 있으면 이전 프론트와 서버 버전을 함께 복원합니다.
 
+Google 로그인과 캘린더 연결을 시작할 때 브라우저는 화면 도메인에 10분짜리 확인 쿠키를 저장합니다. Google에서 돌아오는 주소도 `https://화면도메인/api/v1/auth/google/callback`이어야 합니다. 시작과 복귀 모두 같은 Vercel 주소를 거치고 같은 API 서버 프로세스로 전달되도록 설정하세요. 중간 프록시에서 `Cookie`와 여러 개의 `Set-Cookie`를 각각 전달해야 합니다. 연결 도중 서버가 다시 시작되면 처음부터 연결하세요.
+
 환경 변수 변경은 새 배포부터 적용됩니다. [Vercel 환경 변수 관리](https://vercel.com/docs/environment-variables/managing-environment-variables)와 [빌드 시 설정 및 지원 확장자](https://vercel.com/docs/project-configuration/vercel-ts)를 확인하세요.

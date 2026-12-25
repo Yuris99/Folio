@@ -104,7 +104,7 @@ async function login(t, db, identity, allowed = '') {
   assert.ok(ready);
   const start = await request('auth/google', {});
   const state = new URL(start.headers.get('location')).searchParams.get('state');
-  const res = await request('auth/google/callback?code=test&state='+state,{});
+  const res = await request('auth/google/callback?code=test&state='+state,{Cookie:start.headers.get('set-cookie')?.split(';')[0]||''});
   return { res, saved:JSON.parse(fs.readFileSync(file,'utf8')) };
 }
 
@@ -454,6 +454,66 @@ function twoAccounts() {
   return db;
 }
 const otherSession={Cookie:'folio_session=second'};
+
+const oauthEnv={
+  GOOGLE_CLIENT_ID:'test', GOOGLE_CLIENT_SECRET:'test', TEST_IDENTITY:JSON.stringify(googleIdentity),
+  APP_ORIGIN:'https://front.example.org', GOOGLE_REDIRECT_URI:'https://front.example.org/api/v1/auth/google/callback'
+};
+async function beginOAuth(route='auth/google',session={}) {
+  const start=await request(route,session);
+  assert.equal(start.status,302);
+  const params=new URL(start.headers.get('location')).searchParams;
+  assert.equal(params.get('redirect_uri'),oauthEnv.GOOGLE_REDIRECT_URI);
+  const state=params.get('state');
+  const set=start.headers.get('set-cookie')||'';
+  return {set,pair:set.split(';')[0],finish:headers=>request('auth/google/callback?code=test&state='+state,headers)};
+}
+
+test('Google 로그인은 시작한 브라우저에서만 한 번 완료',async t=>{
+  const {file}=await fixture(t,database(),oauthEnv);
+  const first=await beginOAuth(),other=await beginOAuth();
+  for(const value of ['',other.pair,first.pair+'x']) {
+    const response=await first.finish({Cookie:value});
+    assert.equal(response.status,400);
+    assert.doesNotMatch(response.headers.get('set-cookie')||'',/folio_session=/);
+  }
+  assert.equal(Object.keys(JSON.parse(fs.readFileSync(file)).sessions).length,1);
+  assert.equal((await first.finish({Cookie:first.pair})).status,302);
+  assert.equal((await first.finish({Cookie:first.pair})).status,400);
+});
+
+test('두 탭에서 시작한 Google 로그인은 각각 화면 주소로 복귀',async t=>{
+  await fixture(t,database(),oauthEnv);
+  const [a,b]=await Promise.all([beginOAuth(),beginOAuth()]);
+  assert.notEqual(a.pair.split('=')[0],b.pair.split('=')[0]);
+  for(const flow of [b,a]){
+    for(const attr of ['Path=/','HttpOnly','SameSite=Lax','Secure','Max-Age=600'])assert.ok(flow.set.includes(attr));
+    assert.doesNotMatch(flow.set,/Domain=/i);
+    const res=await flow.finish({Cookie:[a.pair,b.pair].join('; ')});
+    assert.equal(res.status,302);
+    assert.equal(res.headers.get('location'),oauthEnv.APP_ORIGIN+'/');
+    const set=res.headers.getSetCookie();
+    assert.ok(set.some(s=>s.startsWith('folio_session=')));
+    assert.ok(set.some(s=>s.startsWith(flow.pair.split('=')[0]+'=')&&s.includes('Max-Age=0')));
+  }
+});
+
+test('캘린더 연결은 시작한 브라우저와 현재 로그인 계정을 모두 확인',async t=>{
+  const {file}=await fixture(t,JSON.stringify(twoAccounts()),oauthEnv);
+  for(const session of [null,otherSession,cookie]){
+    const flow=await beginOAuth('calendar/connect',cookie);
+    const sessionOnly=session===cookie;
+    const res=await flow.finish({Cookie:[session?.Cookie,sessionOnly?'':flow.pair].filter(Boolean).join('; ')});
+    assert.ok([400,403].includes(res.status));
+    const {users}=JSON.parse(fs.readFileSync(file));
+    assert.equal(users.u.googleCalendar,undefined);
+    assert.equal(users.v.googleCalendar,undefined);
+  }
+  const flow=await beginOAuth('calendar/connect',cookie);
+  const res=await flow.finish({Cookie:cookie.Cookie+'; '+flow.pair});
+  assert.equal(res.headers.get('location'),oauthEnv.APP_ORIGIN+'/?calendar=connected');
+  assert.ok(JSON.parse(fs.readFileSync(file)).users.u.googleCalendar.refreshToken);
+});
 
 async function calendarFixture(t,mode) {
   const db=twoAccounts();
