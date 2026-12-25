@@ -61,4 +61,4 @@ npm start
 
 [기여 안내](CONTRIBUTING.md) · [보안 안내](SECURITY.md) · [API](BACKEND_API.md) · [배포 자동화](GITHUB_ACTIONS.md)
 
-저장소 라이선스는 아직 확정되지 않았습니다. 웹 빌드에 포함한 React, React DOM, Scheduler, Pretendard 고지는 `dist/THIRD_PARTY_NOTICES.txt`에 있습니다.
+Folio는 [MIT 라이선스](LICENSE)로 배포합니다. Pretendard 글꼴에는 SIL Open Font License 1.1이, React, React DOM, Scheduler에는 각 프로젝트의 라이선스가 적용됩니다. 웹 빌드에 포함된 고지는 `dist/THIRD_PARTY_NOTICES.txt`에서 확인할 수 있습니다.
