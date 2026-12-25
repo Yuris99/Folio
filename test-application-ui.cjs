@@ -31,7 +31,8 @@ before(async () => {
   server = spawn(process.execPath, ['server.js'], {
     cwd: __dirname, stdio: ['ignore', 'pipe', 'inherit'],
     env: { ...process.env, FOLIO_DATA_DIR: dir, PORT: String(port), NODE_ENV: 'development',
-      APP_ORIGIN: origin, FOLIO_TEST: '1', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' }
+      APP_ORIGIN: origin, FOLIO_TEST: '1', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '',
+      FOLIO_ATTACHMENT_LIMIT_BYTES: '1000', FOLIO_WORKSPACE_LIMIT_BYTES: '20000000' }
   });
   const [ready] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(10000) });
   assert.match(String(ready), /Folio is running/);
@@ -631,6 +632,11 @@ test('커리어 원본은 그대로 보관하고 직접 등록한 항목만 수�
   await page.goto(origin + '/?view=career');
   await page.getByRole('button', { name: /자료 보관함/ }).click();
   const pdf = Buffer.from('%PDF-1.4\nSample\n%%EOF');
+  await page.locator('.source-actions input[type=file]').setInputFiles({
+    name:'한도 확인.pdf',mimeType:'application/pdf',buffer:Buffer.concat([pdf,Buffer.alloc(1000)])
+  });
+  await page.getByRole('alert').filter({hasText:/첨부.*용량/}).waitFor();
+  assert.equal((await api('bootstrap')).careerSources.length,0);
   await page.locator('.source-actions input[type=file]').setInputFiles({
     name: '모의 이력서.pdf', mimeType: 'application/pdf', buffer: pdf
   });

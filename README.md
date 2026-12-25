@@ -34,6 +34,8 @@ npm start
 
 기본 설치에는 Vercel이나 NAS가 필요 없습니다. Vercel은 빌드 전에 본인의 API 주소를 `FOLIO_VERCEL_API_ORIGIN`으로 지정해야 합니다. `compose.nas.yaml`은 기존 운영 전용입니다. [NAS 예시](NAS.md)와 [Vercel 분리 방법](VERCEL_DEPLOYMENT.md)을 먼저 확인하세요.
 
+기본 [계정별 용량](DEPLOYMENT.md#계정별-용량)은 자료 20MB와 첨부 합계 1GB입니다. 서버 관리자가 조정할 수 있습니다.
+
 ## AI와 캘린더는 선택 사항입니다
 
 | 선택한 기능 | 전송되는 정보 |

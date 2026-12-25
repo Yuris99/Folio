@@ -34,6 +34,15 @@ const APP_ORIGIN = (process.env.APP_ORIGIN || '').replace(/\/$/,'');
 const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || '';
 const DEV_AUTH_BYPASS = !IS_PROD && process.env.FOLIO_DEV_AUTH_BYPASS === 'true';
 const MAX_UPLOAD_BYTES = 100_000_000;
+function byteLimit(name, fallback) {
+  const value = process.env[name]?.trim();
+  if (!value) return fallback;
+  if (/^[0-9]+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value)>0) return Number(value);
+  console.warn(`${name}에 양의 정수를 입력하세요. 기본값 ${fallback}바이트를 사용합니다.`);
+  return fallback;
+}
+const WORKSPACE_LIMIT = byteLimit('FOLIO_WORKSPACE_LIMIT_BYTES',20_000_000);
+const ATTACHMENT_LIMIT = byteLimit('FOLIO_ATTACHMENT_LIMIT_BYTES',1_000_000_000);
 const MAX_REQUEST_BYTES = 140_000_000;
 const MAX_JSON_DEPTH = 64;
 const types = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.md':'text/markdown; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.bmp':'image/bmp', '.ico':'image/x-icon', '.woff':'font/woff', '.woff2':'font/woff2' };
@@ -645,7 +654,54 @@ function validProcessSteps(steps) {
     (step.todos === undefined || (Array.isArray(step.todos) && step.todos.every(validTodo))));
 }
 
+function prepareWorkspace(w) {
+  w.archivedApplications=Array.isArray(w.archivedApplications)?w.archivedApplications:[];
+  w.vaultNotes=Array.isArray(w.vaultNotes)?w.vaultNotes:[];
+  if(!Array.isArray(w.consultations))w.consultations=[];
+  const discoveryState=discovery.ensureDiscovery(w);
+  const watchItems=watch.ensureWatch(w);
+  return {discoveryState,watchItems,migrated:ensureCareerVault(w)};
+}
+
+class WorkspaceLimitError extends Error {}
+function workspaceBytes(w) {
+  return Buffer.byteLength(JSON.stringify(w,null,2));
+}
+function checkWorkspaceSize(user,w,edited) {
+  const size=workspaceBytes(w);
+  if (size<=WORKSPACE_LIMIT) return;
+  // Compare the same schema, including defaults for older records.
+  const before={...user.workspace,discovery:{...user.workspace.discovery}};
+  prepareWorkspace(before);
+  const previousSize=workspaceBytes(before);
+  if (size<=previousSize) return;
+  // A first edit of an old record can add a timestamp larger than the user's reduction.
+  if (edited && previousSize>WORKSPACE_LIMIT) {
+    const list=['jobs','applications','interviews','careerFacts','attachments'].find(key=>w[key]?.includes(edited));
+    const original=list && before[list]?.find(item=>item.id===edited.id);
+    if (original && !Object.hasOwn(original,'updatedAt')) {
+      delete edited.updatedAt;
+      if (workspaceBytes(w)<previousSize) return;
+    }
+  }
+  throw new WorkspaceLimitError();
+}
+function attachmentBytes(dir) {
+  let bytes=0;
+  for (const file of fs.readdirSync(dir,{withFileTypes:true})) {
+    if (file.isFile()) bytes+=fs.statSync(path.join(dir,file.name)).size;
+  }
+  return bytes;
+}
 async function api(req,res,url) {
+  try {
+    return await handleApi(req,res,url);
+  } catch (error) {
+    if (!(error instanceof WorkspaceLimitError)) throw error;
+    return fail(res,413,'자료 용량 한도를 넘습니다. 내용을 줄이거나 불필요한 자료를 삭제해 주세요.','WORKSPACE_LIMIT');
+  }
+}
+async function handleApi(req,res,url) {
   const method=req.method, route=url.pathname;
   if(!req.folioUser&&req.headers.authorization){
     const auth=aiKeyAuth(req);
@@ -689,13 +745,13 @@ async function api(req,res,url) {
   const w = reading
     ? {...user.workspace, discovery:{...user.workspace.discovery}}
     : structuredClone(user.workspace);
-  const saveWorkspace = () => saveUser(user,{workspace:w});
-  w.archivedApplications=Array.isArray(w.archivedApplications)?w.archivedApplications:[];
-  w.vaultNotes=Array.isArray(w.vaultNotes)?w.vaultNotes:[];
-  if(!Array.isArray(w.consultations))w.consultations=[];
-  const discoveryState=discovery.ensureDiscovery(w);
-  const watchItems=watch.ensureWatch(w);
-  if(ensureCareerVault(w) && reading)saveWorkspace();
+  const {discoveryState,watchItems,migrated}=prepareWorkspace(w);
+  const saveWorkspace = (edited) => {
+    // Deletion can leave a small archive entry or a record of a removed posting.
+    if (!reading && method!=='DELETE') checkWorkspaceSize(user,w,edited);
+    saveUser(user,{workspace:w});
+  };
+  if(migrated && reading)saveWorkspace();
   if(method==='GET'&&route==='/api/v1/bootstrap'){
     // Keep the historical auto-completion view without rewriting the original records.
     const applications = applicationsForRead(w);
@@ -882,7 +938,7 @@ async function api(req,res,url) {
     if(payload.sourceIds!==undefined)item.sourceIds=(Array.isArray(payload.sourceIds)?payload.sourceIds:[]).filter(id=>w.careerSources.some(source=>source.id===id));
     if(payload.status!==undefined&&['review','verified','excluded'].includes(payload.status))item.status=payload.status;
     if(payload.sensitive!==undefined)item.sensitive=Boolean(payload.sensitive);
-    item.updatedAt=now();saveWorkspace();return ok(res,item);
+    item.updatedAt=now();saveWorkspace(item);return ok(res,item);
   }
   if(factMatch&&method==='DELETE'){const before=w.careerFacts.length;w.careerFacts=w.careerFacts.filter(x=>x.id!==factMatch[1]);if(before===w.careerFacts.length)return fail(res,404,'커리어 정보를 찾을 수 없습니다.','NOT_FOUND');saveWorkspace();res.writeHead(204);return res.end();}
   if (jobWrite) {
@@ -912,7 +968,7 @@ async function api(req,res,url) {
     }
     if (item.alwaysOpen) item.deadline = '';
     item.updatedAt = now();
-    saveWorkspace();
+    saveWorkspace(item);
     return ok(res,item);
   }
   if(method==='POST'&&route==='/api/v1/applications'){const same=(a,b)=>String(a||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()===String(b||'').trim().replace(/\s+/g,' ').toLocaleLowerCase(),score=(value,min,max)=>Math.min(max,Math.max(min,Number(value)||0));let job=w.jobs.find(j=>j.id===payload.jobId)||w.jobs.find(j=>same(j.company,payload.company)&&same(j.role,payload.role));if(!job){job={id:uid(),company:String(payload.company||'').trim(),role:String(payload.role||'').trim(),location:payload.location||'',deadline:payload.alwaysOpen?'':payload.deadline||'',alwaysOpen:Boolean(payload.alwaysOpen),url:payload.url||'',notionUrl:payload.notionUrl||'',description:'',skills:[]};w.jobs.unshift(job)}else for(const key of ['location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';const item={id:uid(),jobId:job.id,status:payload.status||'관심',considering:Boolean(payload.considering),careerGrade:['S','A','B','C','D'].includes(payload.careerGrade)?payload.careerGrade:undefined,expectedGrade:['S','A','B','C','D'].includes(payload.expectedGrade)?payload.expectedGrade:undefined,careerLevel:Math.round(score(payload.careerLevel,0,5)),compensationLevel:Math.round(score(payload.compensationLevel,0,5)),passLevel:Math.round(score(payload.passLevel,0,5)),workLevel:Math.round(score(payload.workLevel,0,5)),applicationFitScore:score(payload.applicationFitScore,0,25),compensationScore:score(payload.compensationScore,0,15),companyScore:score(payload.companyScore,0,5),locationScore:score(payload.locationScore,0,10),processScore:score(payload.processScore,0,10),priorityAdjustment:score(payload.priorityAdjustment,-10,10),appliedAt:payload.appliedAt||'',nextProcess:payload.nextProcess||payload.next||'',nextDate:payload.nextDate||'',processSteps:Array.isArray(payload.processSteps)?payload.processSteps:[],next:payload.nextProcess||payload.next||'',memo:payload.memo||'',rejectionReason:String(payload.rejectionReason||''),createdAt:now()};
@@ -927,7 +983,7 @@ async function api(req,res,url) {
   }
   if(method==='POST'&&route==='/api/v1/interviews'){const item={...payload,id:uid(),createdAt:now()};w.interviews.push(item);w.interviews.sort((a,b)=>a.date.localeCompare(b.date));saveWorkspace();return ok(res,item,201);}
   let interviewMatch=route.match(/^\/api\/v1\/interviews\/([^/]+)$/);
-  if(interviewMatch&&method==='PATCH'){const item=w.interviews.find(x=>x.id===interviewMatch[1]);if(!item)return fail(res,404,'면접 일정을 찾을 수 없습니다.','NOT_FOUND');Object.assign(item,payload,{updatedAt:now()});w.interviews.sort((a,b)=>a.date.localeCompare(b.date));saveWorkspace();return ok(res,item);}
+  if(interviewMatch&&method==='PATCH'){const item=w.interviews.find(x=>x.id===interviewMatch[1]);if(!item)return fail(res,404,'면접 일정을 찾을 수 없습니다.','NOT_FOUND');Object.assign(item,payload,{updatedAt:now()});w.interviews.sort((a,b)=>a.date.localeCompare(b.date));saveWorkspace(item);return ok(res,item);}
   if(interviewMatch&&method==='DELETE'){const before=w.interviews.length;w.interviews=w.interviews.filter(x=>x.id!==interviewMatch[1]);if(before===w.interviews.length)return fail(res,404,'면접 일정을 찾을 수 없습니다.','NOT_FOUND');saveWorkspace();res.writeHead(204);return res.end();}
   if(method==='POST'&&route==='/api/v1/files'){
     if(!payload.name||!payload.data)return fail(res,400,'파일 정보가 필요합니다.','INVALID_FILE');
@@ -940,19 +996,26 @@ async function api(req,res,url) {
     }
     const detectedType=buffer.subarray(0,5).toString()==='%PDF-'?'application/pdf':buffer.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))?'image/png':buffer[0]===255&&buffer[1]===216?'image/jpeg':buffer.subarray(0,3).toString()==='GIF'?'image/gif':buffer.subarray(0,4).toString()==='RIFF'&&buffer.subarray(8,12).toString()==='WEBP'?'image/webp':buffer.subarray(0,2).toString()==='BM'?'image/bmp':'';
     if(!detectedType)return fail(res,415,'파일 내용이 올바르지 않습니다.','INVALID_FILE_CONTENT');
-    const id=uid(),storageName=`${id}.bin`,dir=path.join(DATA_DIR,'uploads',user.id);persist(()=>fs.mkdirSync(dir,{recursive:true}));
+    if(buffer.length>MAX_UPLOAD_BYTES)return fail(res,413,'파일은 100MB 이하여야 합니다.','FILE_TOO_LARGE');
+    const id=uid(),storageName=`${id}.bin`,dir=path.join(DATA_DIR,'uploads',user.id);
+    const used=persist(()=>{
+      fs.mkdirSync(dir,{recursive:true});
+      return attachmentBytes(dir);
+    });
+    if(used+buffer.length>ATTACHMENT_LIMIT)return fail(res,413,'첨부 파일의 총용량 한도를 넘습니다. 더 작은 파일을 올리거나 불필요한 첨부를 삭제해 주세요.','ATTACHMENT_LIMIT');
     const item={id,name:String(payload.name).slice(0,200),type:detectedType,size:buffer.length,storageName,createdAt:now()};w.attachments=w.attachments||[];w.attachments.push(item);
+    checkWorkspaceSize(user,w);
     const filePath=path.join(dir,storageName);
     try {
       persist(()=>fs.writeFileSync(filePath,buffer));
-      saveWorkspace();
+      saveUser(user,{workspace:w});
     } catch (error) {
       persist(()=>fs.rmSync(filePath,{force:true}));
       throw error;
     }
     return ok(res,item,201);
   }
-  if(fileMatch&&method==='PATCH'){const item=(w.attachments||[]).find(x=>x.id===fileMatch[1]);if(!item)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const name=String(payload.name||'').trim().slice(0,200);if(!name)return fail(res,400,'파일 이름을 입력해 주세요.','INVALID_FILE_NAME');item.name=name;item.updatedAt=now();saveWorkspace();return ok(res,item);}
+  if(fileMatch&&method==='PATCH'){const item=(w.attachments||[]).find(x=>x.id===fileMatch[1]);if(!item)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const name=String(payload.name||'').trim().slice(0,200);if(!name)return fail(res,400,'파일 이름을 입력해 주세요.','INVALID_FILE_NAME');item.name=name;item.updatedAt=now();saveWorkspace(item);return ok(res,item);}
   if(fileMatch&&method==='DELETE'){const index=(w.attachments||[]).findIndex(x=>x.id===fileMatch[1]);if(index<0)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.attachments.splice(index,1);const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);saveWorkspace();persist(()=>fs.rmSync(filePath,{force:true}));res.writeHead(204);return res.end();}
   const advanceMatch=route.match(/^\/api\/v1\/applications\/([^/]+)\/advance$/);
   if(advanceMatch&&method==='POST'){
@@ -995,7 +1058,7 @@ async function api(req,res,url) {
         return merged;
       });
     }
-    for(const key of ['careerLevel','compensationLevel','passLevel','workLevel'])if(payload[key]!==undefined)payload[key]=Math.min(5,Math.max(0,Math.round(Number(payload[key])||0)));for(const [key,min,max] of [['applicationFitScore',0,25],['compensationScore',0,15],['companyScore',0,5],['locationScore',0,10],['processScore',0,10],['priorityAdjustment',-10,10]])if(payload[key]!==undefined)payload[key]=Math.min(max,Math.max(min,Number(payload[key])||0));for(const key of ['careerGrade','expectedGrade'])if(payload[key]!==undefined&&!['S','A','B','C','D'].includes(payload[key]))payload[key]=undefined;if(payload.documentResult!==undefined&&!['합격','불합격'].includes(payload.documentResult))payload.documentResult='';Object.assign(item,payload,{updatedAt:now()});const job=w.jobs.find(j=>j.id===item.jobId);if(job){for(const key of ['company','role','location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';}saveWorkspace();return ok(res,item);}
+    for(const key of ['careerLevel','compensationLevel','passLevel','workLevel'])if(payload[key]!==undefined)payload[key]=Math.min(5,Math.max(0,Math.round(Number(payload[key])||0)));for(const [key,min,max] of [['applicationFitScore',0,25],['compensationScore',0,15],['companyScore',0,5],['locationScore',0,10],['processScore',0,10],['priorityAdjustment',-10,10]])if(payload[key]!==undefined)payload[key]=Math.min(max,Math.max(min,Number(payload[key])||0));for(const key of ['careerGrade','expectedGrade'])if(payload[key]!==undefined&&!['S','A','B','C','D'].includes(payload[key]))payload[key]=undefined;if(payload.documentResult!==undefined&&!['합격','불합격'].includes(payload.documentResult))payload.documentResult='';Object.assign(item,payload,{updatedAt:now()});const job=w.jobs.find(j=>j.id===item.jobId);if(job){for(const key of ['company','role','location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';}saveWorkspace(item);return ok(res,item);}
   if(match&&method==='DELETE'){const index=w.applications.findIndex(x=>x.id===match[1]);if(index<0)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.applications.splice(index,1);w.archivedApplications.unshift({...item,archivedAt:now()});saveWorkspace();res.writeHead(204);return res.end();}
   return fail(res,404,'API 경로를 찾을 수 없습니다.','NOT_FOUND');
 }

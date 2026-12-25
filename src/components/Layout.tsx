@@ -64,7 +64,7 @@ export function Layout({ view, navigate, user, workspace, syncState, error, onLo
             <button className="mobile-menu-button" onClick={() => setMenuOpen(true)} aria-label="메뉴 열기"><Icon name="menu" size={20} /></button>
           </div>
         </header>
-        {error && <div className="toast show">{error}</div>}
+        {error && <div role="alert" className="toast show">{error}</div>}
         <section className={`content ${view === 'home' ? 'home-view' : ''}`}>{children}</section>
       </main>
       <nav className="mobile-bottom-nav" aria-label="모바일 주요 메뉴">

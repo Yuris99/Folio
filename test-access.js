@@ -14,6 +14,7 @@ async function fixture(t, source, env = {}, temporary = false) {
   const child = spawn(process.execPath, ['--require', './test-google-stub.cjs', 'server.js'], {
     cwd: __dirname, env: { ...process.env, PORT: '48193', FOLIO_DATA_DIR: dir, FOLIO_TEST: '1',
       NODE_ENV: 'production', APP_ORIGIN: 'http://127.0.0.1:48193', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '',
+      FOLIO_WORKSPACE_LIMIT_BYTES:'', FOLIO_ATTACHMENT_LIMIT_BYTES:'',
       FOLIO_ALLOWED_EMAILS: '', FOLIO_DEV_AUTH_BYPASS: '', ...env }
   });
   let errors='';
@@ -640,6 +641,84 @@ test('입력 범위를 벗어난 변경은 거절하고 다른 계정의 저장�
   assert.deepEqual(users.u.workspace,JSON.parse(source).users.u.workspace);
   assert.equal(users.v.workspace.jobs[1].role,'저장 확인');
   assert.equal((await request('bootstrap')).status,200);
+});
+
+test('자료 한도는 계정마다 UTF-8 바이트로 계산하며 MCP와 화면에 함께 적용',async t=>{
+  const db=twoAccounts();
+  Object.assign(db.users.u.workspace,{archivedApplications:[],discovery:{items:[],deleted:[]},watchCompanies:[],watchSeenAt:'',profile:{name:'가'}});
+  const limit=Buffer.byteLength(JSON.stringify(db.users.u.workspace,null,2));
+  db.users.u.workspace.profile.name='';
+  const {file}=await fixture(t,JSON.stringify(db),{FOLIO_WORKSPACE_LIMIT_BYTES:String(limit)});
+  assert.equal((await jsonRequest('profile',{name:'가'},'PUT')).status,200);
+  const over=await jsonRequest('profile',{name:'가a'},'PUT');
+  assert.equal(over.status,413);
+  assert.match((await over.json()).message,/자료.*용량/);
+  const result=await jsonRequestForTool('folio_save_job',{company:'새 회사',role:'연구원'});
+  assert.equal(result.isError,true);
+  assert.match(result.content[0].text,/자료.*용량/);
+  assert.equal((await request('account/export')).status,200);
+  const w=JSON.parse(fs.readFileSync(file)).users.u.workspace;
+  assert.equal(w.profile.name,'가');
+  assert.deepEqual(w.jobs,db.users.u.workspace.jobs);
+  const upload=await uploadPdf();
+  assert.equal(upload.status,413);
+  const dir=path.join(path.dirname(file),'uploads','u');
+  assert.ok(!fs.existsSync(dir)||!fs.readdirSync(dir).length);
+});
+
+test('이미 한도를 넘은 계정의 조회, 내보내기, 축소, 삭제와 다른 계정의 저장',async t=>{
+  const db=twoAccounts(),w=db.users.u.workspace;
+  w.jobs[0].description='한글'.repeat(1200);
+  w.careerFacts.push({id:'old',title:'예전 기록'});
+  const {file}=await fixture(t,JSON.stringify(db),{FOLIO_WORKSPACE_LIMIT_BYTES:'3000'});
+  assert.equal((await request('bootstrap')).status,200);
+  const original=(await (await request('account/export')).json()).data.workspace;
+  assert.deepEqual(original.jobs,w.jobs);
+  assert.equal((await jsonRequest('jobs/one',{description:w.jobs[0].description+'추가'})).status,413);
+  assert.equal((await jsonRequest('jobs/one',{description:w.jobs[0].description.slice(0,-1)})).status,200);
+  assert.equal((await jsonRequest('jobs/one',{description:'한글'.repeat(1000)})).status,200);
+  assert.equal((await callTool('folio_save_job',{id:'one',description:'한글'.repeat(900)})).id,'one');
+  assert.equal((await request('career-facts/old',cookie,'DELETE')).status,204);
+  assert.equal((await request('applications/a',cookie,'DELETE')).status,204);
+  assert.equal((await jsonRequest('profile',{name:'개별 저장'},'PUT',otherSession)).status,200);
+  const {users}=JSON.parse(fs.readFileSync(file));
+  assert.equal(users.u.workspace.jobs[0].description,'한글'.repeat(900));
+  assert.equal(users.u.workspace.archivedApplications[0].id,'a');
+  assert.equal(users.u.workspace.careerFacts.length,0);
+  assert.equal(users.v.workspace.profile.name,'개별 저장');
+});
+
+const pdfSample=Buffer.from('%PDF-sample');
+function uploadPdf(session=cookie){
+  return jsonRequest('files',{name:'자료.pdf',type:'application/pdf',data:pdfSample.toString('base64')},'POST',session);
+}
+test('첨부 합계는 동시에 올려도 계정별로 제한하고 삭제한 용량을 다시 사용',async t=>{
+  const {file}=await fixture(t,JSON.stringify(twoAccounts()),{FOLIO_ATTACHMENT_LIMIT_BYTES:String(pdfSample.length*2)});
+  assert.equal((await uploadPdf()).status,201);
+  const responses=await Promise.all([uploadPdf(),uploadPdf()]);
+  assert.deepEqual(responses.map(r=>r.status).sort(),[201,413]);
+  assert.match((await responses.find(r=>r.status===413).json()).message,/첨부.*용량/);
+  assert.equal((await uploadPdf(otherSession)).status,201);
+  const w=JSON.parse(fs.readFileSync(file)).users.u.workspace;
+  assert.equal(w.attachments.length,2);
+  assert.equal(fs.readdirSync(path.join(path.dirname(file),'uploads','u')).length,2);
+  assert.equal((await request('files/'+w.attachments[0].id,cookie,'DELETE')).status,204);
+  assert.equal((await uploadPdf()).status,201);
+});
+test('기존 첨부가 한도를 넘어도 내려받기, 기록 저장과 삭제 가능',async t=>{
+  const db=twoAccounts();
+  db.users.u.workspace.attachments=[{id:'legacy',name:'기존.pdf',storageName:'legacy.bin',type:'application/pdf'}];
+  const {file}=await fixture(t,JSON.stringify(db),{FOLIO_ATTACHMENT_LIMIT_BYTES:String(pdfSample.length)});
+  const dir=path.join(path.dirname(file),'uploads','u');
+  fs.mkdirSync(dir,{recursive:true});
+  const bytes=Buffer.concat([pdfSample,pdfSample]);
+  fs.writeFileSync(path.join(dir,'legacy.bin'),bytes);
+  assert.equal((await uploadPdf()).status,413);
+  assert.deepEqual(Buffer.from(await (await request('files/legacy')).arrayBuffer()),bytes);
+  assert.equal((await request('account/export')).status,200);
+  assert.equal((await jsonRequest('jobs/one',{role:'변경'})).status,200);
+  assert.equal((await request('files/legacy',cookie,'DELETE')).status,204);
+  assert.equal((await uploadPdf()).status,201);
 });
 
 test('파일 저장 실패 뒤 두 계정 모두 마지막 성공 상태에서 계속 저장',async t=>{

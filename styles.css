@@ -481,7 +481,7 @@ input, textarea, select { width: 100%; margin-top: 6px; padding: 10px 11px; bord
 input:focus, textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 0 3px color-mix(in srgb, var(--shadow-ink) 13%, transparent); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 21px; }
 .toast { position: fixed; top: 82px; right: 28px; z-index: 40; padding: 10px 14px; border-radius: 5px; background: var(--inverse-bg); color: var(--inverse-text); font-size: 12px; opacity: 0; transform: translateY(-7px); pointer-events: none; transition: .2s; }
-.toast.show { opacity: 1; transform: none; }
+.toast.show { z-index: 120; max-width: calc(100vw - 56px); opacity: 1; transform: none; }
 
 /* Mobile menu */
 .mobile-menu-button { display: none; width: 39px; height: 39px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: transparent; cursor: pointer; }
