@@ -639,7 +639,16 @@ test('커리어 원본은 그대로 보관하고 직접 등록한 항목만 수�
   const dialog = page.getByRole('dialog');
   const original = '포트폴리오\n검색 화면의 응답 시간을 측정했습니다.';
   await dialog.locator('[name=name]').fill('작업 기록');
-  await dialog.locator('[name=rawText]').fill(original);
+  const text = dialog.locator('[name=rawText]');
+  await text.fill('가'.repeat(150_001));
+  const warning = page.waitForEvent('dialog');
+  const submit = dialog.getByRole('button', { name: '원본 저장' }).click();
+  const alert = await warning;
+  await alert.accept();
+  await submit;
+  assert.match(alert.message(), /150,000/);
+  assert.equal((await text.inputValue()).length, 150_001);
+  await text.fill(original);
   await dialog.getByRole('button', { name: '원본 저장' }).click();
   await dialog.waitFor({ state: 'detached' });
   await page.reload();

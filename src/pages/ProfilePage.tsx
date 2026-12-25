@@ -138,8 +138,10 @@ export function ProfilePage({ workspace, mutate, onDeleteAccount }: { workspace:
   async function addTextSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const rawText = String(data.get('rawText'));
+    if (rawText.length > 150_000) return window.alert('텍스트는 150,000자까지 저장할 수 있습니다. 나누어 등록해 주세요.');
     await mutate('원본 등록', () => api.createCareerSource({
-      name: String(data.get('name')), type: String(data.get('type')) as CareerSource['type'], rawText: String(data.get('rawText'))
+      name: String(data.get('name')), type: String(data.get('type')) as CareerSource['type'], rawText
     }));
     setTextSourceOpen(false);
   }

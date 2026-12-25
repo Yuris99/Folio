@@ -762,7 +762,9 @@ async function api(req,res,url) {
   if(method==='POST'&&route==='/api/v1/career-sources'){
     if(!payload.name)return fail(res,400,'원본 이름을 입력하세요.','INVALID_SOURCE');
     if(payload.attachmentId&&!(w.attachments||[]).some(x=>x.id===payload.attachmentId))return fail(res,404,'연결할 파일을 찾을 수 없습니다.','NOT_FOUND');
-    const item={id:uid(),name:String(payload.name).slice(0,200),type:['resume','portfolio','career-note'].includes(payload.type)?payload.type:'resume',attachmentId:payload.attachmentId||undefined,rawText:String(payload.rawText||'').slice(0,150000)||undefined,status:'ready',createdAt:now()};
+    const rawText=String(payload.rawText||'');
+    if(rawText.length>150_000)return fail(res,400,'텍스트는 150,000자까지 저장할 수 있습니다. 나누어 등록해 주세요.','SOURCE_TOO_LONG');
+    const item={id:uid(),name:String(payload.name).slice(0,200),type:['resume','portfolio','career-note'].includes(payload.type)?payload.type:'resume',attachmentId:payload.attachmentId||undefined,rawText:rawText||undefined,status:'ready',createdAt:now()};
     w.careerSources.unshift(item);saveWorkspace();return ok(res,item,201);
   }
   const sourceMatch=route.match(/^\/api\/v1\/career-sources\/([^/]+)$/);

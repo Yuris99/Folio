@@ -574,3 +574,17 @@ test('기존 자료를 처음 열 때 저장이 실패하면 다음 조회에서
   assert.equal((await request('bootstrap')).status,200);
   assert.equal(JSON.parse(fs.readFileSync(file)).users.u.workspace.careerVaultVersion,1);
 });
+
+test('텍스트 이력서는 전체를 저장하고 한도를 넘기면 저장 전 안내',async t=>{
+  await fixture(t,database());
+  const rawText='가'.repeat(149_999)+'끝';
+  const add=text=>jsonRequest('career-sources',{name:'문서',rawText:text},'POST');
+  const rejected=await add(rawText+'장');
+  assert.equal(rejected.status,400);
+  assert.match((await rejected.json()).message,/150,000/);
+  assert.equal((await add(rawText)).status,201);
+  const {data}=await (await request('bootstrap')).json();
+  assert.equal(data.careerSources.length,1);
+  assert.equal(data.careerSources[0].rawText,rawText);
+  assert.deepEqual(data.careerFacts,[]);
+});
