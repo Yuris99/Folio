@@ -284,6 +284,49 @@ test('MCP로 저장한 날짜는 같은 이름의 미정 단계에서만 보완�
   }
 });
 
+const invalidSteps=[
+  null, {}, '단계', [null], [1,'면접'], [[]], [{}], [{name:3}], [{name:'  '}],
+  [{name:'면접',date:{}}], [{name:'면접',status:[]}], [{name:'면접',todos:{}}],
+  [{name:'면접',todos:[null]}], [{name:'면접',todos:[{text:3}]}], [{name:'과제'},null]
+];
+for (const [method,route] of [['POST','applications'],['PATCH','applications/a']]) {
+  test('전형 목록 검증과 지원 및 공고 보존 · '+method,async t=>{
+    const {file}=await fixture(t,database());
+    const before=fs.readFileSync(file,'utf8');
+    for (const processSteps of invalidSteps) {
+      const res=await jsonRequest(route,{company:'예시',role:'연구',memo:'수정',processSteps},method);
+      assert.equal(res.status,400);
+      assert.equal((await res.json()).code,'INVALID_PROCESS_STEPS');
+      assert.equal(fs.readFileSync(file,'utf8'),before);
+    }
+    assert.equal((await request('bootstrap')).status,200);
+  });
+}
+
+test('MCP 전형 목록 오류는 지원을 변경하지 않고 도구 오류로 반환',async t=>{
+  const db=JSON.parse(database());
+  const {file}=await fixture(t,JSON.stringify(db));
+  for (const processSteps of invalidSteps) {
+    const result=await jsonRequestForTool('folio_save_application',{id:'a',memo:'수정',processSteps});
+    assert.equal(result?.isError,true);
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications,db.users.u.workspace.applications);
+});
+
+test('예전 전형의 생략된 칸과 추가 정보는 화면 조회 후 다시 저장해도 유지',async t=>{
+  const db=JSON.parse(database());
+  const records=[undefined,[],[{name:'과제'}],[{name:'서류',status:'예정',date:'2020-01-01'}],
+    [{id:'s',name:'면접',status:'완료',date:'',result:'옛 결과',duration:60,todos:[{text:'준비'}]}]];
+  db.users.u.workspace.applications=records.map((processSteps,i)=>({id:'a'+i,jobId:'two',processSteps}));
+  const {file}=await fixture(t,JSON.stringify(db));
+  const {data}=await (await request('bootstrap')).json();
+  for (const {id,processSteps} of data.applications) {
+    assert.equal((await jsonRequest('applications/'+id,{processSteps,memo:'보존'})).status,200);
+  }
+  const saved=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications;
+  assert.deepEqual(saved.map(a=>a.processSteps),records);
+});
+
 for (const via of ['화면','MCP']) test(via+'에서 전형을 편집하면 다른 단계의 저장 상태는 유지',async t=>{
   const db=JSON.parse(database());
   const steps=db.users.u.workspace.applications[0].processSteps;

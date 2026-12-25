@@ -572,6 +572,18 @@ function preserveJobFields(job, payload) {
   }
 }
 
+function validProcessSteps(steps) {
+  const optional = (value, type) => value === undefined || typeof value === type;
+  const validId = id => optional(id,'string') || typeof id === 'number';
+  const validTodo = todo => typeof todo?.text === 'string' && validId(todo.id) && optional(todo.done,'boolean');
+  // Older records can lack IDs, dates or status and can have additional result fields.
+  return Array.isArray(steps) && steps.every(step =>
+    typeof step?.name === 'string' && step.name.trim() && validId(step.id) &&
+    optional(step.date,'string') && optional(step.status,'string') && optional(step.result,'string') &&
+    optional(step.dateTbd,'boolean') && optional(step.timeTbd,'boolean') &&
+    (step.todos === undefined || (Array.isArray(step.todos) && step.todos.every(validTodo))));
+}
+
 async function api(req,res,url) {
   const method=req.method, route=url.pathname;
   if(!req.folioUser&&req.headers.authorization){
@@ -588,9 +600,20 @@ async function api(req,res,url) {
   const user=requireUser(req,res); if(!user)return; const w=user.workspace;
   const jobWrite = (method === 'POST' && route === '/api/v1/jobs') ||
     (method === 'PATCH' && /^\/api\/v1\/jobs\/[^/]+$/.test(route));
-  const jobPayload = jobWrite ? await body(req) : undefined;
-  if (jobWrite && ['pageContent','pageHtml','pages'].some(key => Object.hasOwn(jobPayload,key))) {
+  const applicationWrite = (method === 'POST' && route === '/api/v1/applications') ||
+    (method === 'PATCH' && /^\/api\/v1\/applications\/[^/]+$/.test(route));
+  const writePayload = jobWrite || applicationWrite ? await body(req) : undefined;
+  if (jobWrite && ['pageContent','pageHtml','pages'].some(key => Object.hasOwn(writePayload,key))) {
     return fail(res,409,'공고 메모 편집이 종료되었습니다. 입력 내용을 따로 복사한 뒤 새로고침해 주세요.','LEGACY_JOB_NOTES');
+  }
+  if (applicationWrite && writePayload.processSteps !== undefined) {
+    if (!validProcessSteps(writePayload.processSteps)) {
+      return fail(res,400,'전형 목록의 단계 이름과 입력 형식을 확인해 주세요.','INVALID_PROCESS_STEPS');
+    }
+    if (req.viaKey) writePayload.processSteps = writePayload.processSteps.map(step => ({
+      id:step.id || uid(), name:step.name.trim(), date:step.date || '', status:step.status || '예정',
+      ...(step.date ? {} : {dateTbd:true})
+    }));
   }
   w.archivedApplications=Array.isArray(w.archivedApplications)?w.archivedApplications:[];
   w.vaultNotes=Array.isArray(w.vaultNotes)?w.vaultNotes:[];
@@ -617,7 +640,7 @@ async function api(req,res,url) {
     const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);if(!fs.existsSync(filePath))return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');
     res.writeHead(200,{'Content-Type':item.type||'application/octet-stream','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(item.name)}`,'Content-Length':fs.statSync(filePath).size});return pipeline(fs.createReadStream(filePath),res);
   }
-  const payload=jobPayload ?? await body(req);
+  const payload=writePayload ?? await body(req);
   if(method==='POST'&&route==='/api/v1/ai-keys'){
     if(req.headers.origin&&req.headers.origin!==origin(req))return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
     user.aiKeys=Array.isArray(user.aiKeys)?user.aiKeys:[];
