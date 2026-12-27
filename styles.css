@@ -454,9 +454,14 @@ button { color: inherit; }
 .insight { margin-top: 12px; padding: 11px 13px; border-left: 3px solid var(--accent); background: var(--panel-hover); color: var(--text-2); font-size: 11px; }
 
 /* Interviews */
-.interview-row { display: grid; grid-template-columns: 90px 1fr auto; align-items: center; gap: 17px; padding: 17px 0; border-top: 1px solid var(--line); }
+.interview-row { display: grid; grid-template-columns: 108px minmax(0, 1fr) auto; align-items: center; gap: 17px; padding: 17px 0; border-top: 1px solid var(--line); }
 .interview-row:first-of-type { border-top: 0; }
-.interview-date, .interview-row p { color: var(--muted); font-size: 11px; }
+.interview-date, .interview-row p { color: var(--muted); font-size: 13px; line-height: 1.55; }
+.interview-copy, .interview-date { min-width: 0; overflow-wrap: anywhere; }
+.interview-row .interview-memo { margin-top: 8px; white-space: pre-wrap; color: var(--text); }
+.interview-excluded { margin-top: 18px; color: var(--muted); font-size: 14px; }
+.interview-excluded summary { cursor: pointer; padding: 12px 0; }
+.app-card-cell .interview-shortcut { justify-self: start; min-height: 34px; }
 .interview-row h3 { margin: 0 0 4px; font-size: 14px; }
 .interview-row p { margin: 0; }
 .interview-actions { display: flex; align-items: center; gap: 7px; }
@@ -479,6 +484,9 @@ button { color: inherit; }
 label { display: block; margin-top: 14px; color: var(--text-2); font-size: 11px; font-weight: 600; }
 input, textarea, select { width: 100%; margin-top: 6px; padding: 10px 11px; border: 1px solid var(--line-strong); border-radius: 5px; outline: 0; background: var(--panel); color: var(--text); font-size: 13px; }
 input:focus, textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 0 3px color-mix(in srgb, var(--shadow-ink) 13%, transparent); }
+.form-save-error { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 12px; border: 1px solid var(--fail-text); border-radius: 8px; color: var(--fail-text); background: var(--panel); font-size: 14px; line-height: 1.5; scroll-margin-bottom: 96px; }
+.form-save-error span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.form-save-error button { flex-shrink: 0; min-height: 36px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 21px; }
 .toast { position: fixed; top: 82px; right: 28px; z-index: 40; padding: 10px 14px; border-radius: 5px; background: var(--inverse-bg); color: var(--inverse-text); font-size: 12px; opacity: 0; transform: translateY(-7px); pointer-events: none; transition: .2s; }
 .toast.show { z-index: 120; max-width: calc(100vw - 56px); opacity: 1; transform: none; }
@@ -538,7 +546,8 @@ input:focus, textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 
   .empty-add { min-height: 120px; }
   .detail-hero { padding: 20px; }
   .detail-hero h2 { font-size: 21px; }
-  .interview-row { grid-template-columns: 70px 1fr; gap: 10px; }
+  .interview-row { grid-template-columns: 88px minmax(0, 1fr); gap: 10px; align-items: start; }
+  .interview-row .interview-actions .button, .interview-row .interview-actions .row-menu { min-height: 40px; min-width: 40px; }
   .interview-actions { grid-column: 1 / -1; justify-content: flex-end; }
   .stats-grid { grid-template-columns: 1fr 1fr; }
   .form-grid.two { grid-template-columns: 1fr; }
@@ -977,6 +986,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .calendar-sync-actions { display: flex; gap: 8px; }
 .calendar-sync-state { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -12px 0 16px; padding: 10px 13px; border: 1px solid var(--pass-line); border-radius: 7px; background: var(--panel-hover); color: var(--pass-text); font-size: 12px; }
 .calendar-sync-state small { color: var(--pass-text); }
+.toast.application-save-notice { top: auto; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 90; display: flex; align-items: center; gap: 12px; max-width: min(440px, calc(100vw - 56px)); line-height: 1.55; font-size: 14px; }
+.application-save-notice button { background: transparent; border: 0; flex: none; min-width: 40px; min-height: 40px; color: inherit; text-decoration: underline; cursor: pointer; pointer-events: auto; }
+.application-write-check button { flex: none; }
+.calendar-sync-state.application-write-check { margin: 12px 0; font-size: 14px; line-height: 1.5; }
 .calendar-sync-state.error { border-color: var(--fail-line); background: var(--panel-hover); color: var(--fail-text); }
 .calendar-sync-state.error small { color: var(--fail-text); }
 .calendar-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
@@ -1063,8 +1076,8 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .empty-state p { max-width: 460px; margin: 7px auto 16px; font-size: 12px; }
 .onboarding-strip { min-height: 58px; margin-bottom: 13px; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border: 1px solid var(--accent-line); border-radius: 6px; background: var(--panel-hover); }
 .onboarding-strip strong, .onboarding-strip span { display: block; }
-.onboarding-strip strong { font-size: 12px; }
-.onboarding-strip span { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.onboarding-strip strong { font-size: 15px; }
+.onboarding-strip span { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .onboarding-strip > div:last-child { display: flex; gap: 7px; flex: 0 0 auto; }
 .posting-button { width: 100%; color: var(--text); text-align: left; cursor: pointer; }
 .posting-button:hover { border-color: var(--line-strong); }
@@ -1080,9 +1093,8 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .react-modal .modal-body { padding: 21px 17px 24px; }
   .mobile-menu-backdrop { display: flex; align-items: flex-end; }
   .mobile-menu-sheet.react-sheet { position: relative; width: 100%; display: block; padding: 10px 18px calc(24px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; background: var(--panel-2); color: var(--text); box-shadow: 0 -18px 50px color-mix(in srgb, var(--shadow-ink) 35%, transparent); }
-  .onboarding-strip { min-height: 52px; margin-bottom: 9px; padding: 8px 10px; }
-  .onboarding-strip span { display: none; }
-  .onboarding-strip .button { padding: 7px 9px; font-size: 12px; }
+  .onboarding-strip { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px; }
+  .onboarding-strip .button { flex: 1; padding: 8px; min-height: 40px; font-size: 13px; }
   .home-view:has(.onboarding-strip) .home-panels { display: none; }
 }
 
@@ -1354,7 +1366,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .job-overview-section .section-head { margin-bottom: 12px; }
 .job-overview-section .section-head h2 { margin: 0; }
 .job-overview-section a { color: var(--accent-strong); font-size: 12px; text-decoration: none; }
-.job-overview-section p { margin: 0; color: var(--text-2); line-height: 1.75; white-space: pre-wrap; }
+.job-overview-section p { overflow-wrap: anywhere; margin: 0; color: var(--text-2); line-height: 1.75; white-space: pre-wrap; }
 .paste-image-hint { margin-top: 12px; padding: 18px; border: 1px dashed var(--info-line); border-radius: 8px; color: var(--faint); font-size: 12px; text-align: center; }
 .job-overview-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin-top: 12px; }
 .job-overview-images img { width: 100%; height: 150px; object-fit: cover; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
@@ -1363,7 +1375,9 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .job-editor-actions > label:not(:first-child) { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); white-space: nowrap; }
 .job-editor-actions input { margin: 0; min-height: 38px; }
 .job-editor-actions .text-button { flex: 0 0 auto; margin: 0; }
-.job-root-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 18px 42px 32px; border-top: 1px solid var(--line); }.job-root-actions a { text-decoration: none; }
+.application-source { margin: 0 0 16px; padding: 12px 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+.application-source p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.job-root-actions { display: flex; padding: 0 42px 16px; }.job-root-actions a { text-decoration: none; }
 
 @media (max-width: 680px) {
   .main { width: 100%; margin-left: 0; padding-bottom: 82px; }
@@ -1391,7 +1405,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .job-editor-actions { align-items: stretch; flex-wrap: wrap; padding: 0 18px 14px; }
   .job-editor-actions > label:not(:first-child) { flex: 1 0 100%; }
   .job-cover { height: 160px; }
-  .job-root-actions { padding: 16px 18px 24px; }
+  .job-root-actions { padding: 0 18px 16px; }
 }
 
 @media (max-width: 900px) {
@@ -1589,7 +1603,8 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
   .job-cover { height: 130px; }
   .job-overview, .job-overview-edit { padding-right: 16px; padding-left: 16px; }
   .job-attachments { margin-right: 16px; margin-left: 16px; }
-  .job-root-actions { padding: 14px 16px 20px; }
+  .job-root-actions { padding: 0 16px 12px; }
+  .job-root-actions .button { width: 100%; min-height: 42px; }
 }
 
 @media (min-width: 681px) {
@@ -2887,6 +2902,8 @@ select { padding-right: 32px; appearance: none; background-image: url("data:imag
 .app-card > * { min-width: 0; }
 .app-card-title strong, .app-card-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-card-chips { flex-wrap: nowrap; overflow: hidden; }
+.app-card-badges .app-card-chips:only-child { grid-column: 1 / -1; }
+.app-card-chips:only-child .status { white-space: normal; overflow-wrap: anywhere; }
 .app-card-chips .status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-card-chips .career-grade { flex: 0 0 auto; }
 .app-card-cell > strong, .app-card-cell .cell-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -7,7 +7,7 @@ import type { Mutation } from '../hooks/useFolio';
 import type { View, Workspace } from '../types';
 import { scheduleWorkspace, dateLabel, daysUntil, duplicatesJobDeadline } from '../utils';
 
-type CalendarEvent = { date: string; title: string; detail: string; type: 'deadline' | 'interview' | 'process'; jobId: string };
+type CalendarEvent = { date: string; title: string; detail: string; type: 'deadline' | 'interview' | 'process'; jobId: string; interviewId?: string };
 const eventLabels = { deadline: '공고 마감', interview: '면접', process: '전형' } as const;
 type SyncNotice = { tone: 'ok' | 'error'; title: string; detail: string };
 const connectResults: Record<string, SyncNotice> = {
@@ -17,7 +17,7 @@ const connectResults: Record<string, SyncNotice> = {
   'not-configured': { tone: 'error', title: '서버에 Google OAuth가 설정되지 않았습니다', detail: 'GOOGLE_CLIENT_ID와 GOOGLE_CLIENT_SECRET 환경 변수를 등록해 주세요.' }
 };
 
-export function CalendarPage({ workspace: fullWorkspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
+export function CalendarPage({ workspace: fullWorkspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View, params?: Record<string, string>) => void; mutate: Mutation }) {
   const workspace = useMemo(() => scheduleWorkspace(fullWorkspace), [fullWorkspace]);
   const [cursor, setCursor] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [googleStatus, setGoogleStatus] = useState<{ connected: boolean; lastSyncedAt: string; configured?: boolean } | null>(null);
@@ -42,7 +42,7 @@ export function CalendarPage({ workspace: fullWorkspace, navigate, mutate }: { w
     const trackedJobIds = new Set(workspace.applications.map((application) => application.jobId));
     return ([
     ...workspace.jobs.filter((job) => job.deadline && trackedJobIds.has(job.id)).map((job) => ({ date: job.deadline, title: `${job.company} 지원 마감`, detail: job.role, type: 'deadline', jobId: job.id })),
-    ...workspace.interviews.filter((item) => item.date).map((item) => { const job = workspace.jobs.find((jobItem) => jobItem.company === item.company && jobItem.role === item.role); return { date: item.date, title: `${item.company} ${item.type}`, detail: item.role, type: 'interview', jobId: job?.id || '' }; }),
+    ...workspace.interviews.filter(item => item.date).map(item => ({ date: item.date, title: `${item.company} ${item.type}`, detail: item.role, type: 'interview', jobId: '', interviewId: item.id })),
     ...workspace.applications.flatMap((application) => { const job = workspace.jobs.find((item) => item.id === application.jobId); return (application.processSteps || []).filter((step) => step.date && !['완료', '취소'].includes(step.status) && !duplicatesJobDeadline(step, job)).map((step) => ({ date: step.date, title: `${job?.company || '지원'} ${step.name}`, detail: job?.role || '', type: 'process', jobId: job?.id || '' })); })
   ] as CalendarEvent[]).sort((a, b) => a.date.localeCompare(b.date));
   }, [workspace]);
@@ -56,7 +56,11 @@ export function CalendarPage({ workspace: fullWorkspace, navigate, mutate }: { w
   const gridStart = new Date(year, month, 1 - new Date(year, month, 1).getDay());
   const cells = Array.from({ length: 42 }, (_, index) => { const date = new Date(gridStart); date.setDate(gridStart.getDate() + index); return date; });
   const today = new Date();
-  function openEvent(event: CalendarEvent) { if (!event.jobId) return navigate(event.type === 'interview' ? 'interviews' : 'applications'); setSelectedJobId(event.jobId); }
+  function openEvent(event: CalendarEvent) {
+    if (event.interviewId) return navigate('interviews', { interview: event.interviewId });
+    if (!event.jobId) return navigate('applications');
+    setSelectedJobId(event.jobId);
+  }
   async function syncCalendar() {
     try {
       setSyncing(true);

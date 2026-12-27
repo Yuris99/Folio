@@ -727,7 +727,12 @@ async function handleApi(req,res,url) {
   }
   const jobWrite = (method === 'POST' && route === '/api/v1/jobs') ||
     (method === 'PATCH' && /^\/api\/v1\/jobs\/[^/]+$/.test(route));
-  const applicationWrite = (method === 'POST' && route === '/api/v1/applications') ||
+  const withDocumentResult = method === 'POST' && route === '/api/v1/applications/with-document-result';
+  if (withDocumentResult && !['합격','불합격'].includes(payload.documentResult)) {
+    return fail(res,400,'서류 결과를 합격 또는 불합격으로 선택하세요.','INVALID_DOCUMENT_RESULT');
+  }
+  const createApplication = withDocumentResult || (method === 'POST' && route === '/api/v1/applications');
+  const applicationWrite = createApplication ||
     (method === 'PATCH' && /^\/api\/v1\/applications\/[^/]+$/.test(route));
   if (jobWrite && ['pageContent','pageHtml','pages'].some(key => Object.hasOwn(payload,key))) {
     return fail(res,409,'공고 메모 편집이 종료되었습니다. 입력 내용을 따로 복사한 뒤 새로고침해 주세요.','LEGACY_JOB_NOTES');
@@ -746,6 +751,10 @@ async function handleApi(req,res,url) {
     ? {...user.workspace, discovery:{...user.workspace.discovery}}
     : structuredClone(user.workspace);
   const {discoveryState,watchItems,migrated}=prepareWorkspace(w);
+  // 면접을 기록하지 않던 자료도 첫 일정을 추가할 수 있게 합니다.
+  // 다른 요청에 빈 배열을 추가하면 기존 계정의 용량 계산이 달라집니다.
+  if (w.interviews == null && (route === '/api/v1/interviews' || route.startsWith('/api/v1/interviews/') ||
+      (route === '/api/v1/chat-import' && payload?.kind === 'interviews'))) w.interviews = [];
   const saveWorkspace = (edited) => {
     // Deletion can leave a small archive entry or a record of a removed posting.
     if (!reading && method!=='DELETE') checkWorkspaceSize(user,w,edited);
@@ -971,7 +980,9 @@ async function handleApi(req,res,url) {
     saveWorkspace(item);
     return ok(res,item);
   }
-  if(method==='POST'&&route==='/api/v1/applications'){const same=(a,b)=>String(a||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()===String(b||'').trim().replace(/\s+/g,' ').toLocaleLowerCase(),score=(value,min,max)=>Math.min(max,Math.max(min,Number(value)||0));let job=w.jobs.find(j=>j.id===payload.jobId)||w.jobs.find(j=>same(j.company,payload.company)&&same(j.role,payload.role));if(!job){job={id:uid(),company:String(payload.company||'').trim(),role:String(payload.role||'').trim(),location:payload.location||'',deadline:payload.alwaysOpen?'':payload.deadline||'',alwaysOpen:Boolean(payload.alwaysOpen),url:payload.url||'',notionUrl:payload.notionUrl||'',description:'',skills:[]};w.jobs.unshift(job)}else for(const key of ['location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';const item={id:uid(),jobId:job.id,status:payload.status||'관심',considering:Boolean(payload.considering),careerGrade:['S','A','B','C','D'].includes(payload.careerGrade)?payload.careerGrade:undefined,expectedGrade:['S','A','B','C','D'].includes(payload.expectedGrade)?payload.expectedGrade:undefined,careerLevel:Math.round(score(payload.careerLevel,0,5)),compensationLevel:Math.round(score(payload.compensationLevel,0,5)),passLevel:Math.round(score(payload.passLevel,0,5)),workLevel:Math.round(score(payload.workLevel,0,5)),applicationFitScore:score(payload.applicationFitScore,0,25),compensationScore:score(payload.compensationScore,0,15),companyScore:score(payload.companyScore,0,5),locationScore:score(payload.locationScore,0,10),processScore:score(payload.processScore,0,10),priorityAdjustment:score(payload.priorityAdjustment,-10,10),appliedAt:payload.appliedAt||'',nextProcess:payload.nextProcess||payload.next||'',nextDate:payload.nextDate||'',processSteps:Array.isArray(payload.processSteps)?payload.processSteps:[],next:payload.nextProcess||payload.next||'',memo:payload.memo||'',rejectionReason:String(payload.rejectionReason||''),createdAt:now()};
+  if (createApplication) {
+    const same=(a,b)=>String(a||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()===String(b||'').trim().replace(/\s+/g,' ').toLocaleLowerCase(),score=(value,min,max)=>Math.min(max,Math.max(min,Number(value)||0));let job=w.jobs.find(j=>j.id===payload.jobId)||w.jobs.find(j=>same(j.company,payload.company)&&same(j.role,payload.role));if(!job){job={id:uid(),company:String(payload.company||'').trim(),role:String(payload.role||'').trim(),location:payload.location||'',deadline:payload.alwaysOpen?'':payload.deadline||'',alwaysOpen:Boolean(payload.alwaysOpen),url:payload.url||'',notionUrl:payload.notionUrl||'',description:'',skills:[]};w.jobs.unshift(job)}else for(const key of ['location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';const item={id:uid(),jobId:job.id,status:payload.status||'관심',considering:Boolean(payload.considering),careerGrade:['S','A','B','C','D'].includes(payload.careerGrade)?payload.careerGrade:undefined,expectedGrade:['S','A','B','C','D'].includes(payload.expectedGrade)?payload.expectedGrade:undefined,careerLevel:Math.round(score(payload.careerLevel,0,5)),compensationLevel:Math.round(score(payload.compensationLevel,0,5)),passLevel:Math.round(score(payload.passLevel,0,5)),workLevel:Math.round(score(payload.workLevel,0,5)),applicationFitScore:score(payload.applicationFitScore,0,25),compensationScore:score(payload.compensationScore,0,15),companyScore:score(payload.companyScore,0,5),locationScore:score(payload.locationScore,0,10),processScore:score(payload.processScore,0,10),priorityAdjustment:score(payload.priorityAdjustment,-10,10),appliedAt:payload.appliedAt||'',nextProcess:payload.nextProcess||payload.next||'',nextDate:payload.nextDate||'',processSteps:Array.isArray(payload.processSteps)?payload.processSteps:[],next:payload.nextProcess||payload.next||'',memo:payload.memo||'',rejectionReason:String(payload.rejectionReason||''),createdAt:now()};
+    if (payload.documentResult !== undefined) item.documentResult = ['합격','불합격'].includes(payload.documentResult) ? payload.documentResult : '';
     // Only a new, minimal browser request gets the starter form. Explicit stages and MCP have their own defaults.
     if (!req.viaKey && !payload.status && !item.processSteps.length && !item.nextProcess && !item.nextDate) {
       const date = job.alwaysOpen ? '' : job.deadline || '';
@@ -1017,12 +1028,23 @@ async function handleApi(req,res,url) {
   }
   if(fileMatch&&method==='PATCH'){const item=(w.attachments||[]).find(x=>x.id===fileMatch[1]);if(!item)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const name=String(payload.name||'').trim().slice(0,200);if(!name)return fail(res,400,'파일 이름을 입력해 주세요.','INVALID_FILE_NAME');item.name=name;item.updatedAt=now();saveWorkspace(item);return ok(res,item);}
   if(fileMatch&&method==='DELETE'){const index=(w.attachments||[]).findIndex(x=>x.id===fileMatch[1]);if(index<0)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.attachments.splice(index,1);const filePath=path.join(DATA_DIR,'uploads',user.id,item.storageName);saveWorkspace();persist(()=>fs.rmSync(filePath,{force:true}));res.writeHead(204);return res.end();}
+  // 요청 본문을 모두 받은 뒤 읽은 최신 지원과 비교합니다. 비교값은 저장하지 않습니다.
+  const expectedUpdatedAt = url.searchParams.get('expectedUpdatedAt');
+  const changedSinceRead = item => expectedUpdatedAt !== null && expectedUpdatedAt !== (item.updatedAt || '');
+  const conflict = () => fail(res,409,'다른 화면에서 지원 기록이 바뀌었습니다.','APPLICATION_CHANGED');
   const advanceMatch=route.match(/^\/api\/v1\/applications\/([^/]+)\/advance$/);
   if(advanceMatch&&method==='POST'){
     const item=w.applications.find(x=>x.id===advanceMatch[1]);if(!item)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');
+    if (changedSinceRead(item)) return conflict();
     if(payload.result!==undefined&&!['합격','불합격'].includes(payload.result))return fail(res,400,'result는 합격 또는 불합격이어야 합니다.','INVALID_RESULT');
     const draft = structuredClone(item);
     completePastProcessSteps({applications:[draft]});
+    // 다른 탭이나 경과한 일정 때문에 화면과 현재 단계가 달라졌으면 다음 단계까지 넘기지 않습니다.
+    if (payload.expectedStepId !== undefined) {
+      const steps = draft.processSteps || [];
+      const current = steps.find(step => step.status === '진행 중') || steps.find(step => step.status === '예정');
+      if (current?.id !== payload.expectedStepId) return fail(res,409,'현재 단계가 바뀌었습니다. 새로고침한 뒤 다음 전형을 확인하세요.','STEP_CHANGED');
+    }
     const result=advanceApplication(draft,payload);if(!result)return fail(res,409,'넘길 전형 단계가 없습니다. 먼저 전형 단계를 등록해 주세요.','NO_PROCESS_STEP');
     Object.assign(item,draft);
     saveWorkspace();return ok(res,result);
@@ -1037,6 +1059,7 @@ async function handleApi(req,res,url) {
   }
   let match=route.match(/^\/api\/v1\/applications\/([^/]+)$/);
   if(match&&method==='PATCH'){const item=w.applications.find(x=>x.id===match[1]);if(!item)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');
+    if (changedSinceRead(item)) return conflict();
     if (Array.isArray(payload.processSteps)) {
       const stored = item.processSteps || [];
       const shown = applicationsForRead({applications:[item]})[0].processSteps || [];

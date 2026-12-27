@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { Celebrations } from './components/Celebration';
+import { Modal } from './components/Modal';
 import { Layout } from './components/Layout';
 import { useFolio } from './hooks/useFolio';
 import { ApplicationsPage } from './pages/ApplicationsPage';
@@ -75,7 +76,7 @@ export default function App() {
   const page = {
     settings: <SettingsPage workspace={folio.workspace} mutate={folio.mutate} />,
     home: <HomePage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
-    applications: <ApplicationsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
+    applications: <ApplicationsPage writes={folio.applicationWrites} workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     calendar: <CalendarPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     career: <ProfilePage workspace={folio.workspace} mutate={folio.mutate} onDeleteAccount={folio.deleteAccount} />,
     imports: <ImportsPage mutate={folio.mutate} />,
@@ -85,5 +86,29 @@ export default function App() {
     interviews: <InterviewsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />
   }[view];
 
-  return <Layout view={view} navigate={navigate} user={folio.user} workspace={folio.workspace} syncState={folio.syncState} error={folio.error} onLogout={() => void folio.logout()}>{page}<Celebrations workspace={folio.workspace} userId={folio.user.id} /></Layout>;
+  return <Layout view={view} navigate={navigate} user={folio.user} workspace={folio.workspace} syncState={folio.syncState} error={folio.error} onLogout={() => void folio.logout()}>
+    {view !== 'applications' && !folio.refreshFailed && !folio.logoutMessage && folio.applicationWrites.message && <div className="toast show application-save-notice" role="status">
+      <span>지원 기록 · {folio.applicationWrites.message}</span>
+      <button type="button" onClick={folio.applicationWrites.clearCheck}>닫기</button>
+    </div>}
+    {page}
+    <Celebrations workspace={folio.workspace} userId={folio.user.id} />
+    {(folio.refreshFailed === 'conflict' || folio.refreshFailed === 'unknown') && <Modal title="최신 목록을 불러오지 못했습니다" kicker="FOLIO" compact onClose={folio.dismissRefresh}>
+      <p role="alert">{folio.refreshFailed === 'unknown' ? '응답이 끊겨 저장 여부를 확인할 수 없습니다.' : '지원 기록이 바뀌어 이번 요청을 중단했습니다.'} 입력한 내용은 그대로 두고 목록만 다시 불러올 수 있습니다.</p>
+      <div className="modal-actions">
+        <button className="button ghost" onClick={folio.dismissRefresh}>닫기</button>
+        <button className="button primary" disabled={folio.retrying} onClick={folio.retryRefresh}>{folio.retrying ? '불러오는 중…' : '목록 다시 불러오기'}</button>
+      </div>
+    </Modal>}
+    {folio.refreshFailed === 'saved' && <Modal title="변경 사항은 저장됐어요" kicker="FOLIO" compact>
+      <p role="alert">최신 목록을 불러오지 못했습니다. 다시 저장할 필요 없이 목록만 불러오세요.</p>
+      <div className="modal-actions">
+        <button className="button ghost" onClick={() => window.location.reload()}>페이지 새로고침</button>
+        <button className="button primary" disabled={folio.retrying} onClick={folio.retryRefresh}>{folio.retrying ? '불러오는 중…' : '목록 다시 불러오기'}</button>
+      </div>
+    </Modal>}
+    {folio.logoutMessage && <Modal title="로그아웃" kicker="FOLIO" compact>
+      <p role="status">{folio.logoutMessage}</p>
+    </Modal>}
+  </Layout>;
 }

@@ -4,10 +4,10 @@ import { EmptyState, PageHead } from '../components/Common';
 import { JobCreateModal } from '../components/JobCreateModal';
 import { Modal } from '../components/Modal';
 import { JobWorkspace } from '../components/JobWorkspace';
+import { usePendingAction } from '../hooks/usePendingAction';
 import type { Mutation } from '../hooks/useFolio';
 import type { Application, Job, View, Workspace } from '../types';
 import { dateLabel, daysUntil, normalizedApplicationStatus } from '../utils';
-import { expectedGradeOf } from '../recommendations';
 
 type JobStatus = '미지원' | '관심' | '지원 준비' | '전형 진행' | '결과 대기' | '합격' | '불합격' | '포기' | '마감';
 type JobSort = 'recent' | 'deadline' | 'company' | 'status';
@@ -30,7 +30,7 @@ function deadlineLabel(job: Job): string {
   return days === 0 ? 'D-DAY' : days > 0 ? `D-${days}` : '마감';
 }
 
-export function JobsPage({ workspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
+export function JobsPage({ workspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View, params?: Record<string, string>) => void; mutate: Mutation }) {
   const [selectedId, setSelectedId] = useState(() => new URLSearchParams(window.location.search).get('job') || '');
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
@@ -65,37 +65,36 @@ export function JobsPage({ workspace, navigate, mutate }: { workspace: Workspace
     window.history.replaceState(null, '', url);
   }
 
+  const creatingApplication = usePendingAction();
   async function createApplication(job: Job) {
-    if (workspace.applications.some((item) => item.jobId === job.id)) { window.alert('이미 지원 관리에 등록된 공고입니다.'); navigate('applications'); return; }
-    const archived = workspace.archivedApplications.find((item) => item.jobId === job.id);
+    const active = workspace.applications.some(item => item.jobId === job.id);
+    const archived = !active && workspace.archivedApplications.find(item => item.jobId === job.id);
     if (archived) {
       await mutate('지원 복원', () => api.restoreApplication(archived.id));
-      await api.syncGoogleCalendar().catch(() => undefined);
+      void api.syncGoogleCalendar().catch(() => undefined);
       navigate('applications');
       return;
     }
-    // 추천에서 넘어온 직무선호도는 예상값입니다. 내 직무선호도는 지원 건에서 직접 정합니다.
-    const { careerLevel, compensationLevel, passLevel, workLevel } = job.recommendation || {};
-    const expectedGrade = expectedGradeOf(job.recommendation);
-    await mutate('지원 추가', () => api.createApplication({ expectedGrade, careerLevel, compensationLevel, passLevel, workLevel, jobId: job.id, company: job.company, role: job.role, location: job.location || '', status: '관심', appliedAt: '', deadline: job.deadline, nextProcess: '서류 마감', nextDate: job.deadline, processSteps: [{ id: crypto.randomUUID(), name: '서류 마감', date: job.deadline, dateTbd: !job.deadline, status: '예정' }], next: '서류 마감', url: job.url, memo: '' }));
-    navigate('applications');
+    navigate('applications', { fromJob: job.id });
   }
 
   return <>
-    <PageHead kicker="JOB NOTES" title="공고보관함" description="저장한 공고를 지원 상태별로 찾고, 전형 결과와 진행 상황까지 함께 확인합니다." actions={<div className="page-head-actions"><button className="button" onClick={() => navigate('recommendations')}>추천 공고</button><button className="button" onClick={() => navigate('applications')}>← 지원현황</button><button className="button primary" onClick={() => setCreating(true)}>+ 공고 저장</button></div>} />
+    <PageHead kicker="JOB NOTES" title="공고보관함" description="저장한 공고를 지원 상태별로 찾고, 전형 결과와 진행 상황까지 함께 확인합니다." actions={<div className="page-head-actions"><button className="button" onClick={() => navigate('recommendations')}>추천 공고</button><button className="button" onClick={() => navigate('applications')}>지원 관리</button>{workspace.jobs.length > 0 && <button className="button primary" onClick={() => setCreating(true)}>+ 공고 저장</button>}</div>} />
+    {workspace.jobs.length > 0 && <>
     <div className="job-summary-filters">{(['전체', '미지원', '전형 진행', '합격', '불합격', '포기', '보관됨'] as const).map((status) => <button type="button" key={status} className={statusFilter === status ? 'active' : ''} onClick={() => setStatusFilter(status)}><b>{jobEntries.filter((entry) => status === '전체' || (status === '보관됨' ? entry.archived : entry.status === status)).length}</b><span>{status}</span></button>)}</div>
     <div className="job-vault-toolbar">
       <label className="application-search"><span>⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="회사·직무·지역 검색" /></label>
       <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as (typeof jobStatuses)[number])} aria-label="공고 지원 상태 필터">{jobStatuses.map((status) => <option key={status}>{status}</option>)}</select>
       <select value={sortBy} onChange={(event) => setSortBy(event.target.value as JobSort)} aria-label="공고 정렬"><option value="recent">최근 변경순</option><option value="deadline">마감 임박순</option><option value="status">지원 상태순</option><option value="company">회사명순</option></select>
     </div>
+    </>}
     {visibleJobs.length ? <div className="grid list-grid job-vault-grid">{visibleJobs.map(({ job, application, status, archived }) => {
       const steps = application?.processSteps || [];
       const completed = steps.filter((step) => step.status === '완료').length;
       const currentStep = steps.find((step) => step.status === '진행 중') || steps.find((step) => step.status === '예정');
       return <button className="card posting-card posting-button job-vault-card" key={job.id} onClick={() => openJob(job.id)}><div className="section-head"><div className="company-logo">{job.company[0]}</div><div className="job-card-badges"><span className={`job-status status-${status.replace(/\s/g, '-')}`}>{status}</span>{archived && <span className="tag">보관됨</span>}</div></div><h3>{job.company}</h3><strong>{job.role}</strong>{job.location && <small className="posting-location">⌖ {job.location}</small>}<div className="job-card-state"><span><small>서류 마감</small><b>{deadlineLabel(job)}</b>{job.deadline && !job.alwaysOpen && <em>{dateLabel(job.deadline)}</em>}</span><span><small>지원 현황</small><b>{status}</b><em>{archived ? '지원 보관함에 있음' : application ? '지원 관리와 연결됨' : '아직 지원 기록 없음'}</em></span>{status === '전형 진행' && <span><small>전형 진행</small><b>{steps.length ? `${completed}/${steps.length}단계` : '단계 미등록'}</b><em>{currentStep?.name || '다음 단계 미정'}</em></span>}</div>{application?.rejectionReason && status === '불합격' && <p className="job-result-note">불합격 사유 · {application.rejectionReason}</p>}{job.recommendation?.reason && <p className="job-recommend-note"><b>추천 사유</b>{job.recommendation.reason}</p>}<div className="tag-row">{job.skills.slice(0, 4).map((skill) => <span className="tag" key={skill}>{skill}</span>)}</div></button>;
-    })}</div> : !workspace.jobs.length ? <EmptyState title="저장한 공고가 없습니다." description="공고 저장으로 직접 추가하거나 추천 공고에서 골라 보세요." /> : <EmptyState title="조건에 맞는 공고가 없습니다." description="검색어나 지원 상태 필터를 바꿔 보세요." action={<button className="button" onClick={() => { setQuery(''); setStatusFilter('전체'); }}>필터 초기화</button>} />}
+    })}</div> : !workspace.jobs.length ? <EmptyState title="첫 공고를 저장해 보세요" description="회사명과 직무명을 저장하면 바로 지원서를 작성할 수 있어요." action={<button className="button primary" onClick={() => setCreating(true)}>+ 공고 저장</button>} /> : <EmptyState title="조건에 맞는 공고가 없습니다." description="검색어나 지원 상태 필터를 바꿔 보세요." action={<button className="button" onClick={() => { setQuery(''); setStatusFilter('전체'); }}>필터 초기화</button>} />}
     {creating && <JobCreateModal mutate={mutate} onClose={() => setCreating(false)} onCreated={(job) => { setCreating(false); openJob(job.id); }} />}
-    {selected && <Modal title={`${selected.company} · ${selected.role}`} kicker="JOB INFO & NOTES" wide onClose={() => openJob('')}><JobWorkspace job={selected} attachments={workspace.attachments} mutate={mutate} onBack={() => openJob('')} createApplicationLabel={workspace.applications.some((item) => item.jobId === selected.id) ? '지원 관리로 이동' : archivedJobIds.has(selected.id) ? '지원 관리로 복원' : '지원 건 만들기'} onCreateApplication={() => void createApplication(selected)} /></Modal>}
+    {selected && <Modal title={`${selected.company} · ${selected.role}`} kicker="JOB INFO & NOTES" wide onClose={creatingApplication.pending ? undefined : () => openJob('')}><JobWorkspace job={selected} attachments={workspace.attachments} mutate={mutate} onBack={() => openJob('')} createApplicationLabel={workspace.applications.some((item) => item.jobId === selected.id) ? '지원 수정' : archivedJobIds.has(selected.id) ? '지원 관리로 복원' : '지원서 작성'} creatingApplication={creatingApplication.pending} onCreateApplication={() => void creatingApplication.run(() => createApplication(selected))} /></Modal>}
   </>;
 }

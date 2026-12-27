@@ -37,15 +37,16 @@ before(async () => {
   const [ready] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(10000) });
   assert.match(String(ready), /Folio is running/);
   browser = await chromium.launch();
-  page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  page = await context.newPage();
   page.setDefaultTimeout(5000);
-  await page.route('**/*', route => {
+  await context.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin === origin) return route.continue();
     blocked.push(url.origin);
     return route.abort();
   });
-  await page.routeWebSocket('**/*', socket => {
+  await context.routeWebSocket('**/*', socket => {
     blocked.push(new URL(socket.url()).origin);
     socket.close();
   });
@@ -230,7 +231,10 @@ test('5. 공고 저장에서 마감을 비우고 지원을 만들면 마감 미�
   await dialog.locator('[name=role]').fill('기획');
   await dialog.locator('[name=description]').fill('가상 공고의 업무 설명');
   await dialog.getByRole('button', { name: '공고 저장', exact: true }).click();
-  await page.getByRole('button', { name: '지원 건 만들기' }).click();
+  await page.getByRole('button', { name: '지원서 작성' }).click();
+  assert.equal(await form().locator('[name=company]').inputValue(), company);
+  assert.equal((await applicationFor(company)).item, undefined);
+  await save();
   await card(company).waitFor();
   const { job, item } = await applicationFor(company);
   const [step] = item.processSteps;
@@ -682,4 +686,853 @@ test('커리어 원본은 그대로 보관하고 직접 등록한 항목만 수�
   const saved = await api('bootstrap');
   assert.deepEqual(saved.careerFacts.map(f => [f.title, f.status, f.sourceIds]),
     [['검색 화면 개선', 'verified', [data.careerSources.find(source => source.rawText).id]]]);
+});
+
+test('지원 추가를 두 번 눌러도 서류 결과와 단계를 한 번에 저장하고, 단계는 한 칸만 진행', async () => {
+  const company = '가상느티나무';
+  await page.request.put(origin + '/api/v1/preferences', {
+    data: { scoring: 'off', stages: 'simple' }, failOnStatusCode: true
+  });
+  await page.goto(origin + '/?view=applications');
+  await page.getByRole('button', { name: '지원 추가', exact: true }).click();
+  await form().locator('[name=company]').fill(company);
+  await form().locator('[name=role]').fill('편집');
+  await form().locator('[name=status]').selectOption('전형 진행');
+  await form().locator('summary').filter({hasText:'상세 전형'}).click();
+  await form().locator('.document-result-field label').filter({ hasText: '합격' }).click();
+  await form().getByRole('button', { name: '+ 면접', exact: true }).click();
+  const twice = loc => loc.evaluate(button => { button.click(); button.click(); });
+  const writes = [];
+  const track = req => {
+    if (req.method() !== 'GET' && req.url().includes('/applications')) writes.push(req.method());
+  };
+  page.on('request', track);
+  try {
+    await twice(form().getByRole('button', { name: '저장', exact: true }));
+    await form().waitFor({ state: 'detached' });
+    const { item } = await applicationFor(company);
+    assert.deepEqual(writes, ['POST']);
+    assert.equal(item.documentResult, '합격');
+    await twice(card(company).locator('.advance-step'));
+    await page.locator('.advance-notice').waitFor();
+    assert.deepEqual(writes, ['POST', 'POST']);
+    const stale = await page.request.post(origin + '/api/v1/applications/' + item.id + '/advance',
+      { data: { expectedStepId: item.processSteps[0].id } });
+    assert.equal(stale.status(), 409);
+    assert.equal((await applicationFor(company)).item.nextProcess, '면접');
+  } finally { page.off('request', track); }
+});
+
+// 각 탭은 같은 계정의 목록을 독립적으로 읽습니다. 첫 탭만 먼저 전형을 넘깁니다.
+async function withStaleTab(company, check) {
+  const record = await api('applications', { company, role:'기획', status:'전형 진행',
+    processSteps:['과제','1차 면접','최종 면접'].map((name,i) => ({ id:'phase-'+i, name, status:'예정', dateTbd:true, date:'' })) });
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(5000);
+  try {
+    const url = origin + '/?view=applications';
+    await page.goto(url);
+    await other.goto(url);
+    const otherCard = other.locator('.app-card').filter({hasText:company});
+    await otherCard.locator('.advance-step[title^="과제"]').waitFor();
+    await card(company).locator('.advance-step').click();
+    await card(company).locator('.advance-step[title^="1차 면접"]').waitFor();
+    const requests = [];
+    other.on('request', req => {
+      if (req.method() !== 'GET') requests.push(req.method());
+      else if (req.url().endsWith('/bootstrap')) requests.push('목록');
+    });
+    await check(other, otherCard, requests, record.id);
+  } finally { await other.close(); }
+}
+
+test('두 탭에서 단계 넘기기 충돌 시 최신 목록만 받고 사용자가 누를 때까지 대기', async () => {
+  const company = '가상두탭단계';
+  await withStaleTab(company, async (other, row, requests) => {
+    const conflict = other.waitForResponse(r => new URL(r.url()).pathname.endsWith('/advance'));
+    await row.locator('.advance-step').click();
+    assert.equal((await conflict).status(), 409);
+    await row.locator('.advance-step[title^="1차 면접"]').waitFor({timeout:2500});
+    assert.deepEqual(requests, ['POST','목록']);
+    assert.equal((await applicationFor(company)).item.nextProcess, '1차 면접');
+    await row.locator('.advance-step').click();
+    await row.locator('.advance-step[title^="최종 면접"]').waitFor();
+    assert.deepEqual(requests, ['POST','목록','POST','목록']);
+  });
+});
+
+test('두 탭에서 오래된 지원을 직접 수정하면 완료를 지키고 단계명과 초안을 남김', async () => {
+  const company = '가상두탭수정';
+  await withStaleTab(company, async (other, row, requests) => {
+    await row.getByLabel('지원 수정').click();
+    const edit = other.locator('.application-form');
+    await edit.locator('summary').filter({hasText:'상세 전형'}).click();
+    await edit.getByLabel('2번째 단계명').fill('팀 인터뷰');
+    await edit.locator('summary').filter({hasText:'참고 링크'}).click();
+    await edit.locator('[name=memo]').fill('아직 작성 중인 지원 동기');
+    const response = other.waitForResponse(r => r.request().method() === 'PATCH');
+    await edit.getByRole('button', {name:'저장',exact:true}).click();
+    assert.equal((await response).status(), 409);
+    await edit.getByRole('alert').waitFor();
+    await row.locator('.advance-step[title^="1차 면접"]').waitFor({state:'attached'});
+    assert.equal(await edit.locator('[name=memo]').inputValue(), '아직 작성 중인 지원 동기');
+    assert.equal(await edit.getByLabel('2번째 단계명').inputValue(), '팀 인터뷰');
+    assert.deepEqual(requests, ['PATCH','목록']);
+    const {item} = await applicationFor(company);
+    assert.equal(item.processSteps[0].status, '완료');
+    assert.equal(item.nextProcess, '1차 면접');
+    assert.equal(item.memo, '');
+    assert.equal(await edit.getByRole('button', {name:'저장', exact:true}).isDisabled(), true);
+    await edit.getByRole('button', {name:'이어서 수정'}).click();
+    await edit.getByRole('button', {name:/과제 상태 완료/}).waitFor();
+    assert.equal(await edit.getByLabel('2번째 단계명').inputValue(), '팀 인터뷰');
+    assert.equal(await edit.locator('[name=memo]').inputValue(), '아직 작성 중인 지원 동기');
+    assert.deepEqual(requests, ['PATCH','목록']);
+    await edit.getByRole('button', {name:'저장',exact:true}).click();
+    await edit.waitFor({state:'detached'});
+    const updated = (await applicationFor(company)).item;
+    assert.equal(updated.processSteps[0].status, '완료');
+    assert.equal(updated.nextProcess, '팀 인터뷰');
+    assert.equal(updated.memo, '아직 작성 중인 지원 동기');
+  });
+});
+
+test('두 탭이 같은 초안을 바꾼 경우 양쪽 글을 덮어쓰지 않음', async () => {
+  const company = '가상동시집필';
+  await withStaleTab(company, async (other, row, requests, id) => {
+    await row.getByLabel('지원 수정').click();
+    const edit = other.locator('.application-form');
+    await edit.locator('summary').filter({hasText:'참고 링크'}).click();
+    await edit.locator('[name=memo]').fill('다른 탭에서 쓰던 글');
+    await page.request.patch(origin + '/api/v1/applications/' + id, {data:{memo:'먼저 저장된 글'}, failOnStatusCode:true});
+    await edit.getByRole('button', {name:'저장',exact:true}).click();
+    await edit.getByRole('alert').filter({hasText:'복사'}).waitFor();
+    assert.equal(await edit.getByRole('button',{name:'이어서 수정'}).count(), 0);
+    assert.equal(await edit.locator('[name=memo]').inputValue(), '다른 탭에서 쓰던 글');
+    assert.equal((await applicationFor(company)).item.memo, '먼저 저장된 글');
+    assert.deepEqual(requests, ['PATCH','목록']);
+  });
+});
+
+test('두 탭 충돌 뒤 조회가 끊겨도 초안을 유지하고 쓰기 없이 목록만 재시도', async () => {
+  await withStaleTab('가상두탭재시도', async (other, row, requests) => {
+    await row.getByLabel('지원 수정').click();
+    const edit = other.locator('.application-form');
+    await edit.locator('summary').filter({hasText:'참고 링크'}).click();
+    await edit.locator('[name=memo]').fill('연결이 끊겨도 남을 초안');
+    await other.route('**/api/v1/bootstrap', r => r.fulfill({ status:503, json:{message:'연결 실패'} }), {times:1});
+    await edit.getByRole('button', {name:'저장',exact:true}).click();
+    const prompt = other.getByRole('dialog', {name:'최신 목록을 불러오지 못했습니다'});
+    await prompt.getByRole('button', {name:'목록 다시 불러오기'}).click();
+    await prompt.waitFor({state:'detached'});
+    assert.deepEqual(requests, ['PATCH','목록','목록']);
+    await row.locator('.advance-step[title^="1차 면접"]').waitFor({state:'attached'});
+    assert.equal(await edit.locator('[name=memo]').inputValue(), '연결이 끊겨도 남을 초안');
+    assert.equal(await edit.getByRole('button', {name:'저장', exact:true}).isDisabled(), true);
+  });
+});
+
+async function openProgressCard(company) {
+  const item = await api('applications', { company, role:'기획', status:'전형 진행',
+    processSteps:['과제', '면접'].map((name,i) => ({ id:'seq-' + i, name, status:'예정', dateTbd:true, date:'' })) });
+  await page.goto(origin + '/?view=applications');
+  const row = card(company);
+  await row.locator('.advance-step').waitFor();
+  return { row, path: '/api/v1/applications/' + item.id };
+}
+
+// 첫 요청은 실제 서버가 처리하고, 브라우저에 응답하기 전 두 번째 입력을 보냅니다.
+async function duringSave(path, first, second, dropReply = false) {
+  const ready = Promise.withResolvers(), release = Promise.withResolvers();
+  const match = url => url.pathname === path;
+  const intercept = async route => {
+    const response = await route.fetch();
+    ready.resolve(response);
+    await release.promise;
+    if (dropReply) await route.abort('connectionreset');
+    else await route.fulfill({response});
+  };
+  await page.route(match, intercept, {times:1});
+  try {
+    await first();
+    const timer = setTimeout(() => ready.reject(new Error('첫 저장 요청이 도착하지 않았습니다.')), 5000);
+    const response = await ready.promise.finally(() => clearTimeout(timer));
+    assert.equal(response.status(), 200);
+    await second();
+    return (await response.json()).data;
+  } finally { release.resolve(); }
+}
+
+async function editMemo(row, memo) {
+  await row.getByLabel('지원 수정').click();
+  await form().locator('summary').filter({hasText:'참고 링크'}).click();
+  await form().locator('[name=memo]').fill(memo);
+}
+
+test('한 탭에서 서류 결과 응답 전에 별표를 눌러도 앞 저장의 수정 시각으로 순서대로 저장', async () => {
+  const company = '가상연속저장';
+  const { row, path } = await openProgressCard(company);
+  const second = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().postDataJSON().pinned);
+  const first = await duringSave(path, () => row.locator('.document-result-chip').selectOption('합격'),
+    () => row.getByLabel('상단 고정', {exact:true}).click());
+  const pin = await second;
+  await page.locator('.sync-state').filter({hasText:/상단 고정 완료|지원 기록이 바뀌어/}).waitFor({state:'attached'});
+  assert.equal(pin.status(), 200);
+  assert.equal(new URL(pin.url()).searchParams.get('expectedUpdatedAt'), first.updatedAt);
+  await row.getByLabel('상단 고정 해제').waitFor();
+  const saved = (await applicationFor(company)).item;
+  assert.equal(saved.documentResult, '합격');
+  assert.equal(saved.pinned, true);
+});
+
+test('한 탭에서 단계 진행 후 별표를 눌러도 별표는 남기고 단계만 되돌림', async () => {
+  const company = '가상고정복귀';
+  const { row, path } = await openProgressCard(company);
+  await row.locator('.advance-step').click();
+  await row.locator('.advance-step[title^="면접"]').waitFor();
+  await row.getByLabel('상단 고정', {exact:true}).click();
+  await row.getByLabel('상단 고정 해제').waitFor();
+  const pinned = (await applicationFor(company)).item;
+  const undo = page.waitForResponse(r => new URL(r.url()).pathname === path);
+  await page.getByRole('button', {name:'되돌리기'}).click();
+  const response = await undo;
+  await page.locator('.sync-state').filter({hasText:/되돌리기 완료|지원 기록이 바뀌어/}).waitFor({state:'attached'});
+  assert.equal(response.status(), 200);
+  assert.equal(new URL(response.url()).searchParams.get('expectedUpdatedAt'), pinned.updatedAt);
+  await row.locator('.advance-step[title^="과제"]').waitFor();
+  const saved = (await applicationFor(company)).item;
+  assert.equal(saved.pinned, true);
+  assert.equal(saved.processSteps[0].status, '예정');
+});
+
+test('응답만 끊긴 지원 수정은 목록에서 글을 확인하고 다시 쓰지 않음', async () => {
+  const company = '가상응답누락';
+  const { row, path } = await openProgressCard(company);
+  const memo = '서버에 도착한 글';
+  await editMemo(row, memo);
+  const requests = [];
+  const track = req => {
+    if (req.method() !== 'GET') requests.push(req.method());
+    else if (req.url().endsWith('/bootstrap')) requests.push('목록');
+  };
+  page.on('request', track);
+  try {
+    await page.route(url => url.pathname === path, async route => {
+      await route.fetch();
+      await route.abort('connectionreset');
+    }, {times:1});
+    await form().getByRole('button', {name:'저장',exact:true}).click();
+    await form().getByRole('status').filter({hasText:'최신 목록에서'}).waitFor();
+    assert.equal((await applicationFor(company)).item.memo, memo);
+    assert.deepEqual(requests, ['PATCH','목록']);
+    assert.equal(await form().getByRole('button', {name:'저장',exact:true}).isDisabled(), true);
+    assert.doesNotMatch(await page.locator('body').innerText(), /저장하지 않았|저장 실패/);
+    const notice = await form().locator('.application-write-check').boundingBox();
+    const section = await form().locator('details').last().boundingBox();
+    assert.ok(notice.y >= section.y + section.height);
+  } finally { page.off('request', track); }
+});
+
+test('별표 응답을 기다리는 중 되돌려도 고정은 보존하고 단계만 취소', async () => {
+  const company = '가상동시복귀';
+  const { row, path } = await openProgressCard(company);
+  await row.locator('.advance-step').click();
+  await row.locator('.advance-step[title^="면접"]').waitFor();
+  await duringSave(path, () => row.locator('.pin').click(), () => page.getByRole('button', {name:'되돌리기'}).click());
+  await row.locator('.advance-step[title^="과제"]').waitFor();
+  const saved = (await applicationFor(company)).item;
+  assert.equal(saved.pinned, true);
+  assert.equal(saved.processSteps[0].status, '예정');
+});
+
+test('두 탭 사이에 새로 읽은 전형은 같은 탭에서 별표를 바꿔도 되돌리기로 덮어쓰지 않음', async () => {
+  const company = '가상외부전형';
+  await api('applications', {company:'가상별도목록', role:'기획'});
+  const { row, path } = await openProgressCard(company);
+  await row.locator('.advance-step').click();
+  await row.locator('.advance-step[title^="면접"]').waitFor();
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(5000);
+  try {
+    await other.goto(origin + '/?view=applications');
+    await other.locator('.app-card').filter({hasText:company}).locator('.advance-step').click();
+    await other.locator('.advance-notice').waitFor();
+    // 다른 카드 저장으로 목록만 새로 읽은 뒤 원래 카드의 별표를 바꿉니다.
+    await card('가상별도목록').locator('.pin').click();
+    await row.locator('.advance-step').waitFor({state:'detached'});
+    await row.locator('.pin').click();
+    await row.getByLabel('상단 고정 해제').waitFor();
+    const undo = page.waitForResponse(r => new URL(r.url()).pathname === path);
+    await page.getByRole('button', {name:'되돌리기'}).click();
+    assert.equal((await undo).status(), 409);
+    await page.getByRole('alert').filter({hasText:'지원 기록이 바뀌어'}).waitFor();
+    const saved = (await applicationFor(company)).item;
+    assert.deepEqual(saved.processSteps.map(step => step.status), ['완료','완료']);
+    assert.equal(saved.pinned, true);
+  } finally { await other.close(); }
+});
+
+test('저장 응답과 첫 목록 조회가 끊기면 쓰지 않고 재조회한 뒤에만 확인 표시', async () => {
+  const company = '가상확인보류';
+  const { row, path } = await openProgressCard(company);
+  await editMemo(row, '받은 글');
+  const requests = [];
+  const track = req => {
+    if (req.method() !== 'GET') requests.push(req.method());
+    else if (req.url().endsWith('/bootstrap')) requests.push('목록');
+  };
+  page.on('request', track);
+  try {
+    await page.route(url => url.pathname === path, async route => {
+      await route.fetch();
+      await route.fulfill({status:200, contentType:'application/json', body:'{"data":'});
+    }, {times:1});
+    await page.route('**/api/v1/bootstrap', route =>
+      route.fulfill({status:200, contentType:'application/json', body:'{"data":'}), {times:1});
+    await form().getByRole('button', {name:'저장',exact:true}).click();
+    const prompt = page.getByRole('dialog', {name:'최신 목록을 불러오지 못했습니다'});
+    await prompt.getByRole('alert').filter({hasText:'저장 여부'}).waitFor();
+    assert.doesNotMatch(await prompt.innerText(), /저장하지 않았|저장됐/);
+    assert.equal(await row.count(), 1);
+    await prompt.getByRole('button', {name:'목록 다시 불러오기'}).click();
+    await form().getByRole('status').filter({hasText:'최신 목록에서'}).waitFor();
+    assert.deepEqual(requests, ['PATCH','목록','목록']);
+    assert.equal(await form().locator('[name=memo]').inputValue(), '받은 글');
+  } finally { page.off('request', track); }
+});
+
+test('연속 저장 도중 첫 응답이 끊기면 뒤 요청을 보내지 않고 확인된 내용만 안내', async () => {
+  const company = '가상후속보류';
+  const { row, path } = await openProgressCard(company);
+  const writes = [];
+  const track = r => { if (r.method() !== 'GET') writes.push(r.method()); };
+  page.on('request', track);
+  try {
+    await duringSave(path, () => row.locator('.document-result-chip').selectOption('합격'),
+      () => row.locator('.pin').click(), true);
+    await page.getByRole('status').filter({hasText:'그 뒤에 누른 변경은 보내지 않았습니다'}).waitFor();
+    assert.deepEqual(writes, ['PATCH']);
+    const saved = (await applicationFor(company)).item;
+    assert.equal(saved.documentResult, '합격');
+    assert.ok(!saved.pinned);
+    await row.locator('.pin').click();
+    await row.getByLabel('상단 고정 해제').waitFor();
+    assert.deepEqual(writes, ['PATCH','PATCH']);
+  } finally { page.off('request', track); }
+});
+
+test('전송 전에 끊겨 목록과 초안이 다르면 저장 완료로 보이지 않고 사용자가 다시 저장', async () => {
+  const company = '가상미전송';
+  const { row, path } = await openProgressCard(company);
+  await editMemo(row, '아직 도착하지 않은 글');
+  await page.route(url => url.pathname === path, route => route.abort(), {times:1});
+  const refresh = page.waitForResponse(r => r.url().endsWith('/bootstrap'));
+  await form().getByRole('button', {name:'저장',exact:true}).click();
+  await refresh;
+  await form().getByRole('status').filter({hasText:'확인하지 못했습니다'}).waitFor();
+  assert.equal((await applicationFor(company)).item.memo, '');
+  assert.equal(await form().locator('[name=memo]').inputValue(), '아직 도착하지 않은 글');
+  await save();
+  assert.equal((await applicationFor(company)).item.memo, '아직 도착하지 않은 글');
+});
+
+test('한 탭에서 별표 응답 전에 수정 창을 열어도 앞 저장과 새 초안을 함께 보존', async () => {
+  const company = '가상빠른수정';
+  const { row, path } = await openProgressCard(company);
+  await duringSave(path, () => row.locator('.pin').click(), () => row.getByLabel('지원 수정').click());
+  await row.getByLabel('상단 고정 해제').waitFor({state:'attached'});
+  await form().locator('summary').filter({hasText:'참고 링크'}).click();
+  await form().locator('[name=memo]').fill('고정한 지원의 새 글');
+  assert.equal(await form().getByRole('button', {name:'저장',exact:true}).isEnabled(), true);
+  await save();
+  const saved = (await applicationFor(company)).item;
+  assert.equal(saved.memo, '고정한 지원의 새 글');
+  assert.equal(saved.pinned, true);
+});
+
+// 첫 저장의 응답을 잡아 둔 동안 메뉴를 바꾸거나 로그아웃합니다.
+const leaveBlocked = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true})));
+const goHome = () => page.locator('.mobile-bottom-nav').getByRole('button', {name:'홈',exact:true}).click();
+const signOut = () => page.getByTitle('로그아웃').click();
+
+test('저장 대기 중에만 새로고침과 탭 닫기 경고를 요청하고 메뉴 이동 뒤에도 유지', async () => {
+  const { row, path } = await openProgressCard('가상이탈경고');
+  assert.equal(await leaveBlocked(), false);
+  const warnings = [];
+  await duringSave(path, () => row.locator('.document-result-chip').selectOption('합격'), async () => {
+    warnings.push(await leaveBlocked());
+    await row.locator('.pin').click();
+    await goHome();
+    warnings.push(await leaveBlocked());
+  });
+  await page.locator('.sync-state').filter({hasText:'상단 고정 완료'}).waitFor({state:'attached'});
+  assert.deepEqual([...warnings, await leaveBlocked()], [true, true, false]);
+});
+
+// 로그아웃만 가로채서 다음 시험도 같은 데모 세션을 쓸 수 있게 합니다.
+async function withLogoutLog(run) {
+  const events = [];
+  const onRequest = req => {
+    if (req.method() === 'PATCH') events.push(Object.keys(req.postDataJSON())[0]);
+    if (req.url().endsWith('/auth/logout')) events.push('logout');
+  };
+  const mock = route => route.fulfill({status:204});
+  await page.route('**/api/v1/auth/logout', mock);
+  page.on('request', onRequest);
+  try { await run(events); }
+  finally {
+    page.off('request', onRequest);
+    await page.unroute('**/api/v1/auth/logout', mock);
+  }
+}
+
+test('저장 대기 중 메뉴를 옮겨 로그아웃하면 별표 응답까지 받은 뒤 한 번만 로그아웃', async () => {
+  const company = '가상저장후종료';
+  const { row, path } = await openProgressCard(company);
+  await withLogoutLog(async events => {
+    await duringSave(path, () => row.locator('.document-result-chip').selectOption('합격'), async () => {
+      await row.locator('.pin').click();
+      await goHome();
+      await signOut();
+    });
+    await page.locator('.login-screen').waitFor();
+    assert.deepEqual(events, ['documentResult', 'pinned', 'logout']);
+    const saved = (await applicationFor(company)).item;
+    assert.equal(saved.documentResult, '합격');
+    assert.equal(saved.pinned, true);
+    assert.equal(await leaveBlocked(), false);
+  });
+});
+
+test('저장 대기 중 다른 메뉴에서 응답이 끊기면 그 메뉴와 지원 관리 양쪽에 미확인 안내', async () => {
+  const company = '가상메뉴이동';
+  const { row, path } = await openProgressCard(company);
+  const release = Promise.withResolvers();
+  await page.route(url => url.pathname === path, async route => {
+    await release.promise;
+    await route.abort('connectionreset');
+  }, {times:1});
+  try {
+    await row.locator('.pin').click();
+    await goHome();
+  } finally { release.resolve(); }
+  const notice = page.getByRole('status').filter({hasText:'저장 여부를 확인하지 못했습니다'});
+  await notice.waitFor({timeout:2500});
+  assert.ok(!(await applicationFor(company)).item.pinned);
+  assert.equal(await leaveBlocked(), false);
+  await page.locator('.mobile-bottom-nav').getByRole('button', {name:'지원',exact:true}).click();
+  await notice.waitFor();
+  await row.locator('.pin').click();
+  await row.getByLabel('상단 고정 해제').waitFor();
+  await notice.waitFor({state:'detached'});
+});
+
+test('저장 대기 중 첫 요청이 거절되면 보내지 않은 뒤 변경도 알리고 이탈 경고 해제', async () => {
+  const { row, path } = await openProgressCard('가상거절후속');
+  const release = Promise.withResolvers();
+  await page.route(url => url.pathname === path, async route => {
+    await release.promise;
+    await route.fulfill({status:500, json:{message:'처리 중 오류가 발생했습니다.'}});
+  }, {times:1});
+  try {
+    await row.locator('.document-result-chip').selectOption('합격');
+    await row.locator('.pin').click();
+  } finally { release.resolve(); }
+  const message = await page.getByRole('alert').innerText();
+  assert.match(message, /처리 중 오류/);
+  assert.match(message, /그 뒤에 누른 변경은 보내지 않았습니다/);
+  assert.equal(await leaveBlocked(), false);
+});
+
+test('저장 대기 중 실패를 알린 뒤 로그아웃을 취소하면 같은 계정에서 다시 저장 가능', async () => {
+  const { row, path } = await openProgressCard('가상종료취소');
+  const release = Promise.withResolvers();
+  const messages = [];
+  const dismiss = dialog => { messages.push(dialog.message()); return dialog.dismiss(); };
+  await page.route(url => url.pathname === path, async route => {
+    await release.promise;
+    await route.fulfill({status:409, json:{message:'지원 기록 변경'}});
+  }, {times:1});
+  page.on('dialog', dismiss);
+  try {
+    await withLogoutLog(async events => {
+      try {
+        await row.locator('.document-result-chip').selectOption('합격');
+        await row.locator('.pin').click();
+        await signOut();
+      } finally { release.resolve(); }
+      await page.getByRole('alert').filter({hasText:'그 뒤에 누른 변경은 보내지 않았습니다'}).waitFor({timeout:2500});
+      assert.match(messages.join(' '), /로그아웃/);
+      assert.deepEqual(events, ['documentResult']);
+      assert.equal(await leaveBlocked(), false);
+      await row.locator('.pin').click();
+      await row.getByLabel('상단 고정 해제').waitFor();
+    });
+  } finally { page.off('dialog', dismiss); }
+});
+
+// 두 경우 모두 로그아웃 뒤 응답을 보냅니다. 늦은 쓰기와 늦은 충돌 조회를 각각 확인합니다.
+let logoutClock;
+for (const afterConflict of [false, true]) {
+  const kind = afterConflict ? '충돌 조회' : '저장';
+  test(`저장 대기 중 시간 제한 뒤 로그아웃하면 늦은 ${kind} 응답이 다음 세션에 영향을 주지 않음`, async () => {
+    const { row, path } = await openProgressCard('가상종료제한' + kind);
+    const messages = [];
+    const accept = dialog => { messages.push(dialog.message()); return dialog.accept(); };
+    const release = Promise.withResolvers();
+    const latePath = afterConflict ? '/api/v1/bootstrap' : path;
+    if (afterConflict) {
+      await page.route(url => url.pathname === path, r => r.fulfill({status:409, json:{}}), {times:1});
+    }
+    await page.route(url => url.pathname === latePath, async route => {
+      const response = await route.fetch();
+      await release.promise;
+      await route.fulfill({response});
+    }, {times:1});
+    page.on('dialog', accept);
+    try {
+      await (logoutClock ??= page.clock.install());
+      await withLogoutLog(async events => {
+        const started = page.waitForRequest(r => new URL(r.url()).pathname === latePath);
+        const late = page.waitForResponse(r => new URL(r.url()).pathname === latePath);
+        try {
+          await row.locator('.document-result-chip').selectOption('합격');
+          await started;
+          await row.locator('.pin').click();
+          await signOut();
+          await page.clock.fastForward(10_100);
+          await page.locator('.login-screen').waitFor({timeout:2500});
+        } finally { release.resolve(); }
+        await (await late).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.match(messages.join(' '), /로그아웃/);
+        assert.deepEqual(events, ['documentResult', 'logout']);
+        assert.equal(await leaveBlocked(), false);
+        assert.equal(await page.locator('.login-error').count(), 0);
+      });
+    } finally { page.off('dialog', accept); await page.clock.setSystemTime(new Date()); }
+  });
+}
+
+test('저장 뒤 목록 갱신 실패 시 재조회만 수행', async () => {
+  const company = '가상목록복구';
+  await page.goto(origin + '/?view=interviews');
+  await page.getByRole('button', { name: '+ 일정 추가', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[name=company]').fill(company);
+  await dialog.locator('[name=role]').fill('편집');
+  await dialog.locator('[type=date]').fill('2035-04-20');
+  await page.route('**/api/v1/bootstrap', r => r.fulfill({status:503, json:{message:'일시적인 조회 오류'}}), { times: 2 });
+  await dialog.getByRole('button', { name: '저장', exact: true }).evaluate(button => { button.click(); button.click(); });
+  const retry = page.getByRole('button', { name: '목록 다시 불러오기' });
+  await retry.click();
+  await page.locator('.sync-state').filter({hasText:'목록을 불러오지 못했습니다.'}).waitFor({state:'attached'});
+  await retry.click();
+  await page.locator('.interview-row').filter({ hasText: company }).waitFor();
+  assert.equal(await page.locator('.sync-state').textContent(), '목록 갱신 완료');
+  assert.equal((await api('bootstrap')).interviews.filter(item => item.company === company).length, 1);
+});
+
+test('공고 본문 없이 저장, 필수 입력 검증과 같은 회사·직무인 공고의 초안 연결', async () => {
+  const company = '가상초안', role = '편집';
+  const other = await api('jobs', { company, role, url:'https://example.org/other', skills:[] });
+  await page.goto(origin + '/?view=jobs');
+  await page.getByRole('button', { name: '+ 공고 저장', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const submitJob = dialog.getByRole('button', { name: '공고 저장', exact: true });
+  const name = dialog.locator('[name=company]'), url = dialog.locator('[name=url]');
+  await name.fill('   ');
+  await dialog.locator('[name=role]').fill(role);
+  await submitJob.click();
+  assert.match(await name.evaluate(el => el.validationMessage), /회사명/);
+  await name.fill(company);
+  await url.fill('example.org');
+  await submitJob.click();
+  assert.match(await url.evaluate(el => el.validationMessage), /https/);
+  await url.fill('https://example.org/a');
+  await submitJob.click();
+  const write = dialog.getByRole('button', {name:'지원서 작성'});
+  await write.waitFor();
+  assert.ok((await write.boundingBox()).y < page.viewportSize().height);
+  await write.click();
+  await form().getByRole('button', { name: '취소' }).click();
+  assert.equal((await applicationFor(company)).item, undefined);
+  await page.goto(origin + '/?view=jobs&job=' + other.id);
+  await write.click();
+  assert.equal(await form().locator('[name=url]').inputValue(), other.url);
+  await form().locator('[name=memo]').fill('지원 동기 초안');
+  await save();
+  await page.reload();
+  await card(company).getByLabel('지원 수정').click();
+  assert.equal(await form().locator('[name=memo]').inputValue(), '지원 동기 초안');
+  const { applications } = await api('bootstrap');
+  assert.equal(applications.find(a => a.jobId === other.id).status, '지원 준비');
+});
+
+test('면접 단계에서 회사·직무를 가져오고, 긴 메모를 휴대폰과 달력에서 다시 열기', async () => {
+  const company = '가상면접테스트', role = '제품 기획';
+  const record = await api('applications', { company, role, status:'전형 진행',
+    processSteps:[{id:'test',name:'1차 면접',status:'예정',dateTbd:true,date:''}] });
+  await page.goto(origin + '/?view=applications');
+  await card(company).getByRole('button',{name:'면접 일정 추가'}).click();
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.locator('[name=jobId]').inputValue(),record.jobId);
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  const ymd = [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+  await dialog.locator('[type=date]').fill(ymd);
+  await dialog.getByLabel('면접 일시 시', {exact:true}).selectOption('09');
+  const memo = '준비물\nhttps://example.org/' + 'q'.repeat(100);
+  await dialog.locator('[name=memo]').fill(memo);
+  await dialog.getByRole('button',{name:'저장',exact:true}).click();
+  await dialog.waitFor({state:'detached'});
+  await page.reload();
+  const row = page.locator('.interview-row').filter({hasText:company});
+  assert.match(await row.innerText(), /D-1\b/);
+  assert.deepEqual(await row.evaluate(el => {
+    const edit = el.querySelector('.interview-actions button').getBoundingClientRect();
+    return [el.scrollWidth <= el.clientWidth, edit.left >= 0 && edit.right <= innerWidth];
+  }), [true,true]);
+  await page.getByRole('button',{name:'달력 보기 →'}).click();
+  await page.locator('.agenda-interview:visible').filter({hasText:company}).first().click();
+  assert.equal(await dialog.locator('[name=memo]').inputValue(), memo);
+  assert.equal(await dialog.locator('[name=role]').inputValue(), role);
+  await dialog.locator('[name=memo]').fill('면접 복기');
+  await dialog.getByRole('button',{name:'저장',exact:true}).click();
+  await dialog.waitFor({state:'detached'});
+  const saved = (await api('bootstrap')).interviews.filter(item => item.company === company);
+  assert.deepEqual(saved.map(item => [item.date,item.memo]), [[ymd + 'T09:00', '면접 복기']]);
+});
+
+test('마감이 다른 지원은 시계를 공유하고 검색으로 목록을 비우면 초읽기가 멈춤', async () => {
+  // 서버가 저장하는 현지 날짜와 시각을 사용합니다.
+  const local = hours => {
+    const d = new Date(Date.now() + 3600000 * hours);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0,16);
+  };
+  for (const [name,hours] of [['가상시계A',3],['가상시계B',8],['가상시계C',72]]) {
+    await api('applications', { company:name, role:'기획', deadline:local(hours) });
+  }
+  await page.addInitScript(() => {
+    const start = window.setInterval, stop = window.clearInterval;
+    const timers = new Set();
+    window.activeSeconds = () => timers.size;
+    window.setInterval = (fn,ms,...args) => {
+      const id = start(fn,ms,...args);
+      if (ms === 1000) timers.add(id);
+      return id;
+    };
+    window.clearInterval = id => { timers.delete(id); stop(id); };
+  });
+  await page.goto(origin + '/?view=applications');
+  const search = page.locator('.app-search input');
+  await search.fill('가상시계');
+  const first = card('가상시계A').locator('.deadline-timer b');
+  const value = await first.innerText();
+  assert.equal(await page.locator('.app-card .deadline-timer').count(), 2);
+  assert.equal(await page.evaluate(() => window.activeSeconds()), 1);
+  await page.waitForFunction(old => document.querySelector('.app-card .deadline-timer b')?.innerText !== old, value);
+  await search.fill('검색결과가없는회사');
+  await page.waitForFunction(() => window.activeSeconds() === 0);
+});
+
+test('빈 홈에서 공고 저장으로 시작해 지원 작성 후 검색·상태 조건을 한번에 해제', async () => {
+  const workspace = await api('bootstrap');
+  await page.route('**/api/v1/bootstrap', r => r.fulfill({ json:{ data:{
+    ...workspace, jobs:[], applications:[], archivedApplications:[], interviews:[]
+  } } }), { times:1 });
+  await page.goto(origin);
+  await page.locator('.onboarding-strip').getByRole('button',{name:'공고 저장',exact:true}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[name=company]').fill('가상첫홈');
+  await dialog.locator('[name=role]').fill('기획');
+  await dialog.getByRole('button',{name:'공고 저장',exact:true}).click();
+  await dialog.getByRole('button',{name:'지원서 작성'}).click();
+  await save();
+  await card('가상첫홈').waitFor();
+  await page.getByRole('tab',{name:/불합격/}).click();
+  await page.locator('.app-search input').fill('없는회사명검색');
+  await page.getByRole('button',{name:'전체 지원 보기'}).click();
+  await card('가상첫홈').waitFor();
+  assert.equal(await page.locator('.app-search input').inputValue(),'');
+  assert.equal(new URL(page.url()).searchParams.has('status'),false);
+});
+
+test('저장 실패는 창 안에 표시하고 입력한 내용은 재시도까지 유지', async () => {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 590 });
+  try {
+    await page.goto(origin + '/?view=applications');
+    await page.getByRole('button', { name:'지원 추가', exact:true }).click();
+    await form().locator('[name=company]').fill('가상재시도');
+    await form().locator('[name=role]').fill('교육 기획');
+    await form().locator('summary').filter({hasText:'참고 링크'}).click();
+    await form().locator('[name=memo]').fill('작성한 초안');
+    await page.route('**/api/v1/applications', r => r.fulfill({status:503, json:{message:'잠시 후 다시 시도하세요.'}}), {times:1});
+    const submit = form().getByRole('button',{name:'저장',exact:true});
+    await submit.click();
+    const feedback = form().getByRole('alert');
+    await feedback.waitFor();
+    await page.waitForFunction(() => {
+      const box = document.querySelector('.form-save-error')?.getBoundingClientRect();
+      return box && box.top >= 0 && box.bottom <= document.querySelector('.application-modal-actions').getBoundingClientRect().top;
+    });
+    assert.match(await feedback.innerText(),/잠시 후/);
+    assert.equal(await form().locator('[name=memo]').inputValue(),'작성한 초안');
+    await feedback.getByRole('button',{name:'오류 닫기'}).click();
+    assert.equal(await page.getByRole('alert').count(),0);
+    await save();
+    assert.equal((await applicationFor('가상재시도')).item.memo, '작성한 초안');
+  } finally { await page.setViewportSize(size); }
+});
+
+test('기술 목록이 없는 옛 공고도 보관함과 상세 화면에서 열림', async () => {
+  const company = '가상옛공고';
+  const job = await api('jobs', { company, role:'편집' });
+  await page.goto(origin + '/?view=jobs');
+  await page.locator('.job-vault-card').filter({hasText:company}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', {name:'지원서 작성'}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('job'), job.id);
+  assert.equal((await api('bootstrap')).jobs.find(item => item.id === job.id).skills, undefined);
+});
+
+test('회사나 직무가 없는 옛 공고가 있어도 면접을 열고 정상 공고를 선택할 수 있음', async () => {
+  const data = await api('bootstrap');
+  const jobs = [
+    { id:'no-company', role:'편집' },
+    { id:'no-role', company:'가상직무누락' },
+    { id:'empty', company:null, role:'  ' },
+    { id:'complete', company:'가상정상', role:'디자인' }
+  ];
+  const applications = jobs.map(job => ({ id:'a-' + job.id, jobId:job.id, status:'전형 진행' }));
+  await page.route('**/api/v1/bootstrap', r => r.fulfill({json:{data:{
+    ...data, jobs, applications, interviews:[], archivedApplications:[]
+  }}}), {times:1});
+  await page.goto(origin + '/?view=interviews');
+  await page.getByRole('button', {name:'첫 일정 추가'}).click();
+  const dialog = page.getByRole('dialog');
+  assert.deepEqual(await dialog.locator('[name=jobId] option').allTextContents(), ['직접 입력','가상정상 · 디자인']);
+  await dialog.locator('[name=jobId]').selectOption('complete');
+  await dialog.getByRole('button', {name:'취소'}).click();
+});
+
+test('빠른 응답으로 다음 통과 버튼이 나타나도 연속 클릭으로 단계를 건너뛰지 않음', async () => {
+  const company = '가상연속통과';
+  const stages = ['서류 마감','과제','1차 면접','2차 면접','3차 면접','최종 면접'];
+  const item = await api('applications', { company, role:'기획', status:'전형 진행',
+    processSteps: stages.map((name,i) => ({id:'s'+i, name, status:i<2?'완료':'예정', dateTbd:true, date:''})) });
+  await page.goto(origin + '/?view=applications');
+  const button = card(company).locator('.advance-step');
+  const writes = [];
+  const track = req => {
+    if (new URL(req.url()).pathname.endsWith('/applications/' + item.id + '/advance')) writes.push(req.postDataJSON().expectedStepId);
+  };
+  page.on('request', track);
+  try {
+    for (const [i,delay] of [100,250,400].entries()) {
+      await button.click();
+      await card(company).locator('.advance-step[title^="' + stages[i+3] + '"]').waitFor();
+      // Playwright의 일반 click은 잠금이 풀릴 때까지 기다리므로 실제 연속 입력처럼 즉시 시도합니다.
+      await button.evaluate((el,ms) => new Promise(resolve => setTimeout(() => { el.click(); resolve(); },ms)), delay);
+      await card(company).locator('.advance-step:enabled').waitFor();
+      assert.deepEqual(writes, ['s2','s3','s4'].slice(0,i+1));
+      assert.equal((await applicationFor(company)).item.nextProcess, stages[i+3]);
+    }
+  } finally { page.off('request', track); }
+});
+
+test('구형 서버에서는 서류 결과를 버리는 경로로 재시도하지 않고 입력을 유지', async () => {
+  const company = '가상서류호환';
+  await page.goto(origin + '/?view=applications');
+  await page.getByRole('button', { name:'지원 추가', exact:true }).click();
+  await form().locator('[name=company]').fill(company);
+  await form().locator('[name=role]').fill('편집');
+  await form().locator('[name=status]').selectOption('결과 대기');
+  await form().locator('summary').filter({hasText:'상세 전형'}).click();
+  await form().locator('.document-result-field label').filter({hasText:'합격'}).click();
+  const submit = form().getByRole('button', { name:'저장', exact:true });
+  const path = '**/api/v1/applications/with-document-result';
+  await page.route(path, r => r.fulfill({status:404, json:{code:'NOT_FOUND',message:'API 경로를 찾을 수 없습니다.'}}), {times:1});
+  await submit.click();
+  const feedback = form().getByRole('alert');
+  assert.match(await feedback.innerText(), /서버 업데이트/);
+  assert.equal(await form().locator('[name=company]').inputValue(), company);
+  assert.equal(await form().locator('[name=documentResult]:checked').inputValue(), '합격');
+  assert.equal((await api('bootstrap')).jobs.some(job => job.company === company), false);
+  // 프록시가 구형 경로로 바꿔 전달해 201을 반환하더라도 성공으로 표시하지 않습니다.
+  await page.route(path, r => r.fulfill({status:201, json:{data:{id:'partial'}}}), {times:1});
+  await submit.click();
+  await feedback.filter({hasText:'지원 목록'}).waitFor();
+  assert.equal(await form().locator('[name=documentResult]:checked').inputValue(), '합격');
+  await save();
+  assert.equal((await applicationFor(company)).item.documentResult, '합격');
+});
+
+function plannerDate(days) {
+  const date = new Date();
+  date.setDate(date.getDate()+days);
+  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+}
+
+async function openPlanner(jobs = [], applications = [], interviews = []) {
+  const data = await api('bootstrap');
+  await page.route('**/api/v1/bootstrap', route => route.fulfill({json:{data:{
+    ...data, jobs, applications, interviews, archivedApplications:[]
+  }}}), {times:1});
+  await page.goto(origin);
+  await page.locator('.today-planner').waitFor();
+}
+
+test('오늘 일정 · 처음에는 공고 저장과 직접 지원만 안내하고 허구의 일정은 표시하지 않음', async () => {
+  await openPlanner();
+  assert.equal(await page.locator('.today-row,.today-agenda button').count(), 0);
+  assert.equal(await page.locator('.today-week button').count(), 7);
+  await page.locator('.today-title').getByRole('button',{name:'지원 추가'}).click();
+  await form().waitFor();
+  assert.equal(await form().locator('[name=company]').inputValue(), '');
+  await form().getByRole('button',{name:'취소'}).click();
+});
+
+test('오늘 일정 · 내일 면접은 오늘 건수에서 빼고 주간 일정에서 원래 기록을 열기', async () => {
+  const interview = {id:'tomorrow',company:'가상다음날',role:'디자인',date:plannerDate(1)+'T14:00',type:'기술 면접',memo:'질문 세 가지'};
+  await openPlanner([],[],[interview]);
+  assert.equal(await page.locator('.today-row').count(), 0);
+  assert.match(await page.locator('.today-empty').innerText(), /오늘은 등록된 할 일이 없어요/);
+  await page.locator('.today-week button').nth(1).click();
+  assert.equal(await page.locator('.today-row').count(), 1);
+  await page.locator('.today-side').getByRole('button',{name:'오늘',exact:true}).click();
+  assert.equal(await page.locator('.today-row').count(), 0);
+  await page.locator('.today-agenda button').click();
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.locator('[name=memo]').inputValue(), interview.memo);
+  await dialog.getByRole('button',{name:'취소'}).click();
+});
+
+test('오늘 일정 · 마감이 많아도 중복 없이 표시하고 같은 회사의 정확한 초안과 할 일로 이동', async () => {
+  const today = plannerDate(0);
+  const jobs = Array.from({length:11}, (_,i) => ({id:'job'+i,company:'가상여러공고'+i,role:'설계',deadline:today}));
+  const applications = jobs.map((job,i) => ({id:'entry'+i,jobId:job.id,status:'지원 준비',memo:'지원동기 '+i,
+    processSteps:[{id:'step'+i,name:'서류 마감',date:today,status:'예정'}]}));
+  jobs[1].company = jobs[0].company;
+  applications[0].processSteps[0].todos = [{id:'a',text:'초안 검토',done:true},{id:'b',text:'경험 정리',done:false}];
+  applications[7].status = '불합격';
+  applications[8].processSteps[0].status = '완료';
+  applications[9].processSteps[0].status = '취소';
+  applications[10].status = '전형 진행';
+  await openPlanner(jobs, applications);
+  assert.equal(await page.locator('.today-row').count(), 8);
+  assert.equal(await page.locator('.today-tasks h2 b').innerText(), '7');
+  assert.match(await page.locator('.today-row').last().innerText(), /초안 검토/);
+  assert.match(await page.locator('.today-kicker').innerText(), /오늘 23:59 마감/);
+  await page.locator('.today-focus').getByRole('button',{name:'이어 쓰기'}).click();
+  await form().locator('[name=memo]').waitFor();
+  assert.equal(await form().locator('[name=memo]').inputValue(), '지원동기 0');
+  assert.equal(new URL(page.url()).searchParams.has('edit'), false);
+  await form().getByRole('button',{name:'취소'}).click();
+  await openPlanner(jobs, applications);
+  await page.locator('.today-row').filter({hasText:'경험 정리'}).click();
+  await form().getByRole('textbox', {name:'서류 마감 할 일'}).nth(1).waitFor();
+  assert.equal(await form().getByRole('textbox', {name:'서류 마감 할 일'}).nth(1).inputValue(), '경험 정리');
+  await form().getByRole('button',{name:'취소',exact:true}).click();
 });

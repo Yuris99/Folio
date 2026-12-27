@@ -17,7 +17,7 @@ function StoredPages({ pages, files }: { pages: JobSubpage[]; files: Attachment[
   </details>)}</>;
 }
 
-export function JobWorkspace({ job, attachments, mutate, onBack, onCreateApplication, createApplicationLabel = '지원 건 만들기' }: { job: Job; attachments: Attachment[]; mutate: Mutation; onBack: () => void; onCreateApplication?: () => void; createApplicationLabel?: string }) {
+export function JobWorkspace({ job, attachments, mutate, onBack, onCreateApplication, creatingApplication, createApplicationLabel = '지원 건 만들기' }: { job: Job; attachments: Attachment[]; mutate: Mutation; onBack: () => void; onCreateApplication?: () => void; creatingApplication?: boolean; createApplicationLabel?: string }) {
   const [attachmentIds, setAttachmentIds] = useState(job.attachmentIds || []);
   const linked = useRef(attachmentIds);
   useEffect(() => {
@@ -66,7 +66,7 @@ export function JobWorkspace({ job, attachments, mutate, onBack, onCreateApplica
 
   async function persistAttachmentIds(ids: string[]) {
     const uniqueIds = [...new Set(ids)];
-    await mutate('첨부 연결 저장', () => api.updateJob(job.id, { attachmentIds: uniqueIds }), false);
+    await mutate('첨부 연결 저장', () => api.updateJob(job.id, { attachmentIds: uniqueIds }), { refresh: false });
     linked.current = uniqueIds;
     setAttachmentIds(uniqueIds);
   }
@@ -75,7 +75,7 @@ export function JobWorkspace({ job, attachments, mutate, onBack, onCreateApplica
     if (!file) return;
     if (!(file.type === 'application/pdf' || file.type.startsWith('image/')) || file.size > 100_000_000) return window.alert('100MB 이하 PDF 또는 이미지 파일만 올릴 수 있습니다.');
     const data = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
-    const attachment = await mutate(file.type === 'application/pdf' ? 'PDF 업로드' : '이미지 업로드', () => api.uploadFile({ name: file.name, type: file.type, data }), false) as Attachment;
+    const attachment = await mutate(file.type === 'application/pdf' ? 'PDF 업로드' : '이미지 업로드', () => api.uploadFile({ name: file.name, type: file.type, data }), { refresh: false }) as Attachment;
     setLocalAttachments((items) => [...items, attachment]);
     await persistAttachmentIds([...linked.current, attachment.id]);
   }
@@ -94,7 +94,7 @@ export function JobWorkspace({ job, attachments, mutate, onBack, onCreateApplica
   async function renameAttachment(file: Attachment) {
     const name = window.prompt('새 파일 이름을 입력하세요.', file.name)?.trim();
     if (!name || name === file.name) return;
-    const renamed = await mutate('파일 이름 변경', () => api.renameFile(file.id, name), false) as Attachment;
+    const renamed = await mutate('파일 이름 변경', () => api.renameFile(file.id, name), { refresh: false }) as Attachment;
     setLocalAttachments((items) => items.map((item) => item.id === renamed.id ? renamed : item));
   }
 
@@ -130,6 +130,7 @@ export function JobWorkspace({ job, attachments, mutate, onBack, onCreateApplica
           <button className="button small" onClick={() => overviewEditing ? overviewFormRef.current?.requestSubmit() : openOverviewEditor()}>{overviewEditing ? '편집 완료' : '공고 편집'}</button>
         </div>
       </div>
+      {!overviewEditing && onCreateApplication && <div className="job-root-actions"><button className="button primary" disabled={creatingApplication} onClick={!overviewEditing && onCreateApplication}>{creatingApplication ? '처리 중…' : createApplicationLabel}</button></div>}
       {!overviewEditing && <JobLinks job={job} size="lg" onAddNotion={openOverviewEditor} />}
       <div className="job-editor-actions"><label className="button small file-button">파일 업로드<input hidden multiple type="file" accept="application/pdf,image/*" onChange={chooseFile} /></label></div>
       {overviewEditing ? <form ref={overviewFormRef} className="job-overview-edit" onSubmit={(event) => void finishOverview(event)} onChange={readOverview}>
@@ -150,7 +151,6 @@ export function JobWorkspace({ job, attachments, mutate, onBack, onCreateApplica
         <StoredPages pages={job.pages || []} files={localAttachments} />
       </section> : null}
       <section className={`job-attachments job-file-dropzone ${draggingFiles ? 'dragging' : ''}`} onDragEnter={(event) => { event.preventDefault(); setDraggingFiles(true); }} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDraggingFiles(false); }} onDrop={(event) => void dropFiles(event)}><div><strong>첨부 파일</strong><small>PDF·이미지를 여기에 드래그하거나 파일 업로드를 누르세요. 파일당 최대 100MB</small></div><div>{attachmentIds.map((id) => { const file = localAttachments.find((item) => item.id === id); return file ? <article key={id}><span>{file.type === 'application/pdf' ? 'PDF' : 'IMG'}</span><div><b>{file.name}</b><small>{Math.ceil(file.size / 1024)}KB</small></div><a href={api.fileUrl(file.id)} target="_blank" rel="noreferrer">열기</a><button onClick={() => void renameAttachment(file)}>이름 변경</button><button onClick={() => void persistAttachmentIds(attachmentIds.filter((item) => item !== id))}>연결 해제</button></article> : null; })}{!attachmentIds.length && <p>PDF 또는 이미지를 이곳에 놓으세요.</p>}</div></section>
-      {onCreateApplication && <div className="job-root-actions"><button className="button primary" onClick={onCreateApplication}>{createApplicationLabel}</button></div>}
     </main>
   </div>;
 }
