@@ -116,13 +116,16 @@ export function processStageGroup(application: Application): ProcessStageGroup {
   return '기타';
 }
 
+const shortDay: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', weekday: 'short' };
+const dayFormatter = new Intl.DateTimeFormat('ko-KR', shortDay);
+const timeFormatter = new Intl.DateTimeFormat('ko-KR', { ...shortDay, hour: '2-digit', minute: '2-digit', hour12: false, hourCycle: 'h23' });
+
 export function dateLabel(value?: string): string {
   if (!value) return '미정';
   const date = new Date(value.includes('T') ? value : `${value}T00:00:00`);
   if (Number.isNaN(date.getTime())) return value;
-  const options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', weekday: 'short' };
-  if (value.includes('T') && !value.endsWith('T00:00')) Object.assign(options, { hour: '2-digit', minute: '2-digit', hour12: false, hourCycle: 'h23' });
-  return new Intl.DateTimeFormat('ko-KR', options).format(date);
+  const formatter = value.includes('T') && !value.endsWith('T00:00') ? timeFormatter : dayFormatter;
+  return formatter.format(date);
 }
 
 export function dateTimeInputValue(value?: string): string {

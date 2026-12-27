@@ -861,3 +861,101 @@ test('텍스트 이력서는 전체를 저장하고 한도를 넘기면 저장 �
   assert.equal(data.careerSources[0].rawText,rawText);
   assert.deepEqual(data.careerFacts,[]);
 });
+
+test('수정 시각과 단계 ID가 없는 지원도 처음 변경한 뒤 오래된 요청을 거절', async t => {
+  const db = JSON.parse(database());
+  const item = db.users.u.workspace.applications[0];
+  item.processSteps = ['과제','면접'].map(name => ({name,status:'예정',date:'',dateTbd:true}));
+  const {file} = await fixture(t, JSON.stringify(db));
+  const path = 'applications/' + item.id;
+  const first = await jsonRequest(path + '/advance?expectedUpdatedAt=', {}, 'POST');
+  assert.equal(first.status, 200);
+  const latest = (await first.json()).data.application;
+  assert.equal(latest.nextProcess, '면접');
+  const before = fs.readFileSync(file, 'utf8');
+  for (const [url,method] of [[path,'PATCH'],[path+'/advance','POST']]) {
+    const stale = await jsonRequest(url + '?expectedUpdatedAt=', {processSteps:item.processSteps,company:'다른 회사',memo:'이전 글'}, method);
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).code, 'APPLICATION_CHANGED');
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  }
+  const saved = await jsonRequest(path + '?expectedUpdatedAt=' + encodeURIComponent(latest.updatedAt), {memo:'새 메모'});
+  assert.equal(saved.status, 200);
+  const stored = JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace.applications[0];
+  assert.equal(stored.memo, '새 메모');
+  assert.equal(stored.processSteps[0].status, '완료');
+  assert.equal(Object.hasOwn(stored,'expectedUpdatedAt'), false);
+});
+
+test('서류 결과 포함 경로는 유효한 지원만 한 번에 저장하고 기존 경로도 유지', async t => {
+  const {file} = await fixture(t, database());
+  const original = fs.readFileSync(file, 'utf8');
+  const path = 'applications/with-document-result';
+  const form = {company:'가상서류',role:'테스트',status:'결과 대기',documentResult:'불합격'};
+  assert.equal((await jsonRequest(path, form, 'POST', {})).status, 401);
+  for (const [data,code] of [
+    [{...form,documentResult:undefined},'INVALID_DOCUMENT_RESULT'],
+    [{...form,documentResult:'오류'},'INVALID_DOCUMENT_RESULT'],
+    [{...form,processSteps:[null]},'INVALID_PROCESS_STEPS']
+  ]) {
+    const response = await jsonRequest(path, data, 'POST');
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, code);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+  }
+  for (const [route,documentResult] of [[path,'불합격'],['applications','합격']]) {
+    const response = await jsonRequest(route, {...form,documentResult}, 'POST');
+    assert.equal(response.status, 201);
+    const {data} = await response.json();
+    assert.equal(data.documentResult, documentResult);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')).users.u.workspace.applications;
+    assert.deepEqual(saved.filter(row => row.id === data.id).map(row => row.documentResult), [documentResult]);
+  }
+});
+
+test('면접 목록이 null인 옛 계정에 첫 면접을 추가해도 원래 공고는 유지', async t => {
+  const db = JSON.parse(database());
+  db.users.u.workspace.interviews = null;
+  delete db.users.u.workspace.jobs[0].company;
+  delete db.users.u.workspace.jobs[1].role;
+  const {file} = await fixture(t, JSON.stringify(db));
+  const form = {company:'가상면접', role:'개발', date:'2035-01-03', type:'직무 인터뷰'};
+  assert.equal((await jsonRequest('interviews', form, 'POST')).status, 201);
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')).users.u.workspace;
+  assert.deepEqual(saved.jobs, db.users.u.workspace.jobs);
+  assert.deepEqual(saved.interviews.map(i => i.company), [form.company]);
+});
+
+test('두 계정이 같은 공고로 지원해도 초안, 진행 단계와 면접 메모는 각자에게만 표시', async t => {
+  await fixture(t, JSON.stringify(twoAccounts()));
+  const company = '가상공동공고', role = '기획';
+  const writers = [
+    { name: '첫째', status: '지원 준비', session: undefined },
+    { name: '둘째', status: '전형 진행', session: otherSession }
+  ];
+
+  for (const { name, status, session } of writers) {
+    const create = async (path, value) => {
+      const response = await jsonRequest(path, value, 'POST', session);
+      const result = await response.json();
+      assert.equal(response.status, 201, path + ' ' + result.code + ' ' + result.message);
+      return result.data;
+    };
+    const job = await create('jobs', { company, role, skills: [], description: name + ' 공고' });
+    await create('applications', { jobId: job.id, company, role, status, memo: name + ' 초안' });
+    await create('interviews', { company, role, type:'면접', date:'2035-03-15T14:00', memo: name + ' 면접' });
+  }
+
+  for (const { name, status, session } of writers) {
+    const response = await request('bootstrap', session);
+    assert.equal(response.status, 200);
+    const {jobs, applications, interviews} = (await response.json()).data;
+    const own = jobs.filter(job => job.company === company);
+    assert.deepEqual(own.map(job => job.description), [name + ' 공고']);
+    assert.deepEqual(applications.filter(app => app.jobId === own[0].id).map(app => [app.memo, app.status]),
+      [[name + ' 초안', status]]);
+    assert.deepEqual(interviews.filter(item => item.company === company).map(item => item.memo), [name + ' 면접']);
+    const other = writers.find(writer => writer.name !== name);
+    assert.ok(!applications.some(app => app.memo === other.name + ' 초안'));
+  }
+});

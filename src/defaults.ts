@@ -1,4 +1,4 @@
-import type { DiscoveryState, Profile, Workspace } from './types';
+import type { DiscoveryState, Job, Profile, Workspace } from './types';
 
 export const emptyDiscovery: DiscoveryState = { items: [] };
 
@@ -52,7 +52,13 @@ export function normalizeWorkspace(value: Partial<Workspace> | undefined): Works
     preferences: value?.preferences ?? { scoring: 'junior', stages: 'korean' },
     profile: normalizeProfile(value?.profile),
     stories: array(value?.stories),
-    jobs: array(value?.jobs),
+    // 예전 공고에서 빠진 값은 화면에서만 보완합니다. 원래 기록은 바꾸지 않습니다.
+    jobs: array<Job>(value?.jobs).map(job => ({
+      ...job,
+      company: typeof job.company === 'string' ? job.company : '',
+      role: typeof job.role === 'string' ? job.role : '',
+      skills: array<string>(job.skills)
+    })),
     applications: array(value?.applications),
     archivedApplications: array(value?.archivedApplications),
     tasks: array(value?.tasks),

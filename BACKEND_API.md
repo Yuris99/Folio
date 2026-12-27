@@ -8,12 +8,20 @@
 | 사용자 | GET bootstrap, account/export · PUT profile, preferences · POST workspace/reset · DELETE account |
 | 추천 | GET discovery/status · POST discovery/postings, discovery/postings/:id/save, discovery/postings/:id/decision · PATCH/DELETE discovery/postings/:id |
 | 관심 기업 | POST watch-companies, watch-companies/seen, watch-companies/:id/checked · PATCH/DELETE watch-companies/:id |
-| 지원 | POST jobs, applications, applications/:id/advance, applications/:id/restore · PATCH jobs/:id, applications/:id · DELETE applications/:id (보관) |
+| 지원 | POST jobs, applications, applications/with-document-result, applications/:id/advance, applications/:id/restore · PATCH jobs/:id, applications/:id · DELETE applications/:id (보관) |
 | 면접과 일정 | POST interviews, calendar/sync, calendar/disconnect · PATCH/DELETE interviews/:id · GET calendar/status, calendar/connect |
 | 경력 | POST career-stories, career-sources, career-facts · DELETE career-sources/:id · PATCH/DELETE career-facts/:id |
 | 첨부 | POST files · GET/PATCH/DELETE files/:id |
 | 가져오기 | POST chat-import, career-import |
 | AI 연결 | GET/POST ai-keys · DELETE ai-keys/:id · POST mcp |
+
+새 지원과 전형 목록은 `POST applications` 한 번에 저장합니다. 지원서 초안은 기존 `memo`에 보관합니다. 이 경로는 `documentResult`에 `합격`, `불합격` 또는 빈 문자열도 받지만, 구형 서버는 서류 결과를 무시합니다.
+
+서류 결과를 선택한 새 지원은 `POST applications/with-document-result`에 보냅니다. 이 경로는 `합격` 또는 `불합격`을 필수로 받고 같은 저장 절차를 사용합니다. 구형 서버가 404를 반환하면 입력을 유지하고 저장 실패를 알립니다. 일반 경로로 자동 재시도하지 않습니다. 성공 응답의 결과가 입력과 다르면 지원 목록을 먼저 확인하세요.
+
+`POST applications/:id/advance`에 현재 단계의 `expectedStepId`를 보내면, 이미 다른 단계로 넘어간 경우 변경 없이 409와 `STEP_CHANGED`를 반환합니다. 목록을 다시 읽고 진행할 단계를 확인하세요. 이 값을 생략하는 기존 클라이언트의 동작은 유지됩니다.
+
+화면은 지원 수정과 단계 넘기기 요청에 목록에서 받은 수정 시각을 쿼리 매개변수 `expectedUpdatedAt`으로 보냅니다. 시각이 없으면 빈 문자열을 보냅니다. 서버의 현재 값과 다르면 저장 없이 409와 `APPLICATION_CHANGED`를 반환합니다. 화면은 입력을 유지하고 목록만 다시 불러옵니다. 이 매개변수를 생략하는 기존 클라이언트와 MCP의 동작은 같습니다. 화면과 서버를 모두 갱신한 뒤부터 직접 수정 충돌을 감지합니다.
 
 지원 양식은 `PUT preferences`에 `{"scoring":"off","stages":"simple"}` 형태로 보냅니다. 각각 `junior`와 `korean`을 선택할 수 있습니다. 지원 수정은 바뀐 값만 PATCH합니다. 직무선호도와 예상 등급은 빈 문자열로 해제합니다.
 
