@@ -797,7 +797,7 @@ async function handleApi(req,res,url) {
     try{
       if(method==='POST'&&route==='/api/v1/discovery/postings'){
         const raw=discovery.newPosting(payload,'manual');
-        if(discovery.isDeletedPosting(discoveryState,raw))return fail(res,409,'삭제한 추천 공고라 다시 넣지 않았습니다.','DELETED_POSTING');
+        if((req.viaKey || payload.manualRestore !== true) && discovery.isDeletedPosting(discoveryState,raw))return fail(res,409,'삭제한 추천 공고라 다시 넣지 않았습니다.','DELETED_POSTING');
         const result=discovery.mergePosting(discoveryState.items,raw);
         saveWorkspace();return ok(res,discovery.postingView(w,result.item),result.added?201:200);
       }
@@ -950,6 +950,52 @@ async function handleApi(req,res,url) {
     item.updatedAt=now();saveWorkspace(item);return ok(res,item);
   }
   if(factMatch&&method==='DELETE'){const before=w.careerFacts.length;w.careerFacts=w.careerFacts.filter(x=>x.id!==factMatch[1]);if(before===w.careerFacts.length)return fail(res,404,'커리어 정보를 찾을 수 없습니다.','NOT_FOUND');saveWorkspace();res.writeHead(204);return res.end();}
+  const deletion = route.match(/^\/api\/v1\/jobs\/([^/]+)(\/deletion)?$/);
+  if (deletion && (deletion[2] ? reading : method === 'DELETE')) {
+    if (req.headers.origin && req.headers.origin !== origin(req)) return fail(res,403,'유효하지 않은 요청 출처입니다.','INVALID_ORIGIN');
+    const job = w.jobs.find(j => j.id === deletion[1]);
+    if (!job) return fail(res,404,'공고를 찾을 수 없습니다.','NOT_FOUND');
+    if (w.jobs.filter(j => j.id === job.id).length > 1) return fail(res,409,'공고 ID가 중복되어 삭제하지 않았습니다.','AMBIGUOUS_JOB');
+    const active = (w.applications || []).filter(a => a.jobId === job.id);
+    const archived = w.archivedApplications.filter(a => a.jobId === job.id);
+    if (active.some(a => a.status !== '관심' || a.appliedAt || a.documentResult)) {
+      return fail(res,409,'진행 중이거나 접수 기록이 있는 지원이 있습니다. 지원 관리에서 해당 지원을 수정해 먼저 ‘보관함으로 이동’을 눌러 주세요.','ACTIVE_APPLICATION');
+    }
+    // A file may be shared. Without a separate file list, removing its last link can make it inaccessible.
+    const hasFiles = item => item.attachmentIds?.length || item.attachmentId || item.coverImage;
+    const pageHasFiles = page => hasFiles(page) || page.children?.some(pageHasFiles);
+    if (job.pages?.some(pageHasFiles) || job.coverImage || [...active,...archived].some(hasFiles)) {
+      return fail(res,409,'이전 메모나 지원에 첨부된 자료가 있어 공고를 삭제할 수 없습니다. 자료를 보호하기 위해 그대로 두었습니다.','LINKED_FILES');
+    }
+    if (hasFiles(job)) return fail(res,409,'첨부 파일이 있습니다. 공고 상세에서 필요한 파일을 먼저 내려받고 연결을 해제해 주세요.','LINKED_FILES');
+
+    // Match stored IDs only. The display fallback by company and role can match a different vacancy.
+    const postings = discoveryState.items.filter(p => p.savedJobId === job.id || (job.discoveryPostingId && p.id === job.discoveryPostingId));
+    if (postings.some(p => (p.savedJobId && p.savedJobId !== job.id) ||
+        w.jobs.some(j => j.id !== job.id && j.discoveryPostingId === p.id))) {
+      return fail(res,409,'같은 추천에 여러 공고가 연결되어 삭제하지 않았습니다. 추천 공고의 연결을 확인해 주세요.','SHARED_POSTING');
+    }
+    const applicationIds = new Set([...active,...archived].map(a => a.id));
+    const linked = row => row.jobId === job.id || (row.applicationId && applicationIds.has(row.applicationId));
+    const docs = (w.docs || []).filter(linked);
+    const interviews = (w.interviews || []).filter(linked);
+    const version = crypto.createHash('sha256').update(JSON.stringify([job,active,archived,postings,docs,interviews])).digest('hex');
+    if (reading) return ok(res,{version,company:job.company,role:job.role,interests:active.length,archived:archived.length,
+      postings:postings.length,documents:docs.length,notes:Boolean(job.pages?.length || job.pageContent || job.pageHtml),analysis:Boolean(job.companyAnalysis)});
+    if (payload.version !== version) return fail(res,409,'공고나 연결 기록이 바뀌었습니다. 창을 닫고 삭제 내용을 다시 확인해 주세요.','JOB_CHANGED');
+
+    for (const row of [...docs,...interviews]) {
+      if (row.jobId === job.id) delete row.jobId;
+      if (applicationIds.has(row.applicationId)) delete row.applicationId;
+    }
+    for (const posting of postings) discovery.deletePosting(discoveryState,posting);
+    w.jobs = w.jobs.filter(j => j !== job);
+    if (active.length) w.applications = w.applications.filter(a => a.jobId !== job.id);
+    w.archivedApplications = w.archivedApplications.filter(a => a.jobId !== job.id);
+    saveWorkspace();
+    res.writeHead(204); return res.end();
+  }
+
   if (jobWrite) {
     let item;
     if (method === 'POST') {
@@ -981,6 +1027,7 @@ async function handleApi(req,res,url) {
     return ok(res,item);
   }
   if (createApplication) {
+    if (payload.jobId && !w.jobs.some(job => job.id === payload.jobId)) return fail(res,404,'공고가 삭제되었습니다. 목록을 새로고침해 주세요.','NOT_FOUND');
     const same=(a,b)=>String(a||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()===String(b||'').trim().replace(/\s+/g,' ').toLocaleLowerCase(),score=(value,min,max)=>Math.min(max,Math.max(min,Number(value)||0));let job=w.jobs.find(j=>j.id===payload.jobId)||w.jobs.find(j=>same(j.company,payload.company)&&same(j.role,payload.role));if(!job){job={id:uid(),company:String(payload.company||'').trim(),role:String(payload.role||'').trim(),location:payload.location||'',deadline:payload.alwaysOpen?'':payload.deadline||'',alwaysOpen:Boolean(payload.alwaysOpen),url:payload.url||'',notionUrl:payload.notionUrl||'',description:'',skills:[]};w.jobs.unshift(job)}else for(const key of ['location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';const item={id:uid(),jobId:job.id,status:payload.status||'관심',considering:Boolean(payload.considering),careerGrade:['S','A','B','C','D'].includes(payload.careerGrade)?payload.careerGrade:undefined,expectedGrade:['S','A','B','C','D'].includes(payload.expectedGrade)?payload.expectedGrade:undefined,careerLevel:Math.round(score(payload.careerLevel,0,5)),compensationLevel:Math.round(score(payload.compensationLevel,0,5)),passLevel:Math.round(score(payload.passLevel,0,5)),workLevel:Math.round(score(payload.workLevel,0,5)),applicationFitScore:score(payload.applicationFitScore,0,25),compensationScore:score(payload.compensationScore,0,15),companyScore:score(payload.companyScore,0,5),locationScore:score(payload.locationScore,0,10),processScore:score(payload.processScore,0,10),priorityAdjustment:score(payload.priorityAdjustment,-10,10),appliedAt:payload.appliedAt||'',nextProcess:payload.nextProcess||payload.next||'',nextDate:payload.nextDate||'',processSteps:Array.isArray(payload.processSteps)?payload.processSteps:[],next:payload.nextProcess||payload.next||'',memo:payload.memo||'',rejectionReason:String(payload.rejectionReason||''),createdAt:now()};
     if (payload.documentResult !== undefined) item.documentResult = ['합격','불합격'].includes(payload.documentResult) ? payload.documentResult : '';
     // Only a new, minimal browser request gets the starter form. Explicit stages and MCP have their own defaults.

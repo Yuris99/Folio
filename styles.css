@@ -3629,3 +3629,20 @@ input, textarea, select { color: var(--text); }
 .watch-fold .watch-howto { margin-top: 10px; flex-wrap: wrap; }
 .watch-fold .watch-howto > div { flex: 1 1 280px; }
 @media (max-width: 600px) { .watch-fold .watch-howto > div { flex-basis: auto; } }
+
+.job-vault-card { position: relative; }
+.job-open { font: inherit; color: inherit; text-align: left; padding: 0; background: none; border: 0; }
+.job-open::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
+.job-vault-card .delete-job { position: relative; z-index: 1; margin-left: 6px; }
+.job-deletion { display: grid; gap: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.job-deletion ul { padding-left: 20px; margin: 0; }
+.job-deletion li + li { margin-top: 6px; }
+.job-deletion p { margin: 0; color: var(--muted); }
+.job-deletion strong:last-child, .job-deletion [role=alert] { color: var(--fail-text); }
+@media (min-width: 681px) {
+  .app-card-actions:has(.delete-job) { flex-wrap: wrap; }
+  .app-card-actions:has(.delete-job) select { order: -1; width: 100%; margin: 0; }
+}
+@media (max-width: 680px) {
+  .app-card-actions .delete-job, .job-vault-card .delete-job { min-height: 40px; }
+}

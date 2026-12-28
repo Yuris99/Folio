@@ -108,7 +108,7 @@ test('a deleted posting is gone and is not added again', () => {
   d.deletePosting(state, item);
   assert.equal(state.items.length, 0);
   assert.equal(d.isDeletedPosting(state, raw()), true);
-  assert.equal(d.isDeletedPosting(state, raw({ url: 'https://jobs.example.com/1?utm_source=x', externalId: 'other' })), true, 'the same link counts as the same posting');
+  assert.equal(d.isDeletedPosting(state, raw({ url: 'https://jobs.example.com/1?utm_source=x', externalId: 'other' })), true, 'same canonical link and title');
   assert.equal(d.isDeletedPosting(state, raw({ url: 'https://jobs.example.com/other' })), false);
 });
 test('rejected or archived applications suppress the recommendation', () => {
@@ -117,4 +117,24 @@ test('rejected or archived applications suppress the recommendation', () => {
   w.applications.push({ id: 'a', jobId: job.id, status: '불합격' }); assert.equal(d.postingView(w, item).suppressed, true);
   w.applications = []; w.archivedApplications.push({ id: 'a', jobId: job.id, status: '관심' }); assert.equal(d.postingView(w, item).suppressed, true);
   assert.deepEqual(d.postingView({ ...workspace(), archivedApplications: [] }, item).matchedKeywords, ['Java', 'Spring']);
+});
+
+test('삭제 보완 · 같은 출처 ID 또는 주소와 제목이 모두 일치할 때만 추천 차단', () => {
+  const state = d.ensureDiscovery(workspace());
+  const url = 'https://example.org/careers';
+  const item = d.mergePosting(state.items, raw({ url:url+'#engine', title:'엔진 개발', externalId:'engine' })).item;
+  d.deletePosting(state, item);
+  const resent = extra => d.isDeletedPosting(state, raw({ url:url+'?utm_source=test#sales', title:'영업 담당', externalId:'sales', ...extra }));
+  assert.equal(resent({}), false);
+  assert.equal(resent({ title:'엔진 개발' }), true);
+  assert.equal(resent({ title:'엔진 개발', url:url+'/other' }), false);
+  assert.equal(resent({ url:url+'/other', externalId:'engine' }), true);
+});
+
+test('삭제 보완 · 제목 없는 옛 주소는 무시하고 옛 출처 기록은 그대로 적용', () => {
+  const state = { deleted:[{ key:'url:https://jobs.example.com/1' }, { key:'manual:old' }] };
+  const before = structuredClone(state);
+  assert.equal(d.isDeletedPosting(state, raw({ externalId:'fresh' })), false);
+  assert.equal(d.isDeletedPosting(state, raw({ externalId:'old', url:'https://example.org/new' })), true);
+  assert.deepEqual(state,before);
 });

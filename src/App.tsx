@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Celebrations } from './components/Celebration';
+import { RefreshJobList } from './components/JobWorkspace';
 import { Modal } from './components/Modal';
 import { Layout } from './components/Layout';
 import { useFolio } from './hooks/useFolio';
@@ -27,6 +28,10 @@ function viewFromUrl(): View {
 
 export default function App() {
   const folio = useFolio();
+  async function refreshJobs() {
+    // Another tab may have changed accounts while the deletion dialog was open.
+    if ((await api.session()).id === folio.user?.id) return folio.retryRefresh();
+  }
   const [view, setView] = useState<View>(viewFromUrl);
   const leaveGuard = useRef<(() => boolean) | null>(null);
   const navigate = useCallback((next: View, params?: Record<string, string>) => {
@@ -94,7 +99,7 @@ export default function App() {
       <span>지원 기록 · {folio.applicationWrites.message}</span>
       <button type="button" onClick={folio.applicationWrites.clearCheck}>닫기</button>
     </div>}
-    {page}
+    <RefreshJobList.Provider value={refreshJobs}>{page}</RefreshJobList.Provider>
     <Celebrations workspace={folio.workspace} userId={folio.user.id} />
     {(folio.refreshFailed === 'conflict' || folio.refreshFailed === 'unknown') && <Modal title="최신 목록을 불러오지 못했습니다" kicker="FOLIO" compact onClose={folio.dismissRefresh}>
       <p role="alert">{folio.refreshFailed === 'unknown' ? '응답이 끊겨 저장 여부를 확인할 수 없습니다.' : '지원 기록이 바뀌어 이번 요청을 중단했습니다.'} 입력한 내용은 그대로 두고 목록만 다시 불러올 수 있습니다.</p>

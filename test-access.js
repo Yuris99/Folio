@@ -959,3 +959,99 @@ test('두 계정이 같은 공고로 지원해도 초안, 진행 단계와 면�
     assert.ok(!applications.some(app => app.memo === other.name + ' 초안'));
   }
 });
+
+test('공고 삭제 · 보관·관심만 함께 삭제하고 문서와 면접은 보존, 다른 계정과 AI는 차단', async t => {
+  const db = twoAccounts(), w = db.users.u.workspace;
+  const job = { id:'unique', company:'가상연못', role:'설계', pageContent:'과거 메모' };
+  w.jobs.push(job);
+  w.applications.push({ id:'interest', jobId:job.id, status:'관심' });
+  w.archivedApplications = [{ id:'old', jobId:job.id, status:'불합격' }, { id:'keep', jobId:'one' }];
+  w.docs.push({ id:'draft', jobId:job.id, content:'원문' });
+  w.interviews = [{ id:'meeting', company:job.company, role:job.role, date:'2099-02-10' }];
+  const {file} = await fixture(t,JSON.stringify(db));
+  const route = 'jobs/unique';
+  assert.equal((await request(route,otherSession,'DELETE')).status,404);
+  assert.equal((await request(route+'/deletion',otherSession)).status,404);
+  assert.equal((await request(route,bearer,'DELETE')).status,403);
+  assert.equal((await request(route,{...cookie,Origin:'https://example.invalid'},'DELETE')).status,403);
+  const plan = (await (await request(route+'/deletion')).json()).data;
+  assert.deepEqual([plan.interests,plan.archived,plan.documents,plan.notes],[1,1,1,true]);
+  assert.equal((await jsonRequest(route,{version:plan.version},'DELETE')).status,204);
+  const {users} = JSON.parse(fs.readFileSync(file,'utf8')), current = users.u.workspace;
+  assert.deepEqual(users.v,db.users.v);
+  assert.deepEqual(current.jobs,workspace.jobs);
+  assert.deepEqual(current.applications,workspace.applications);
+  assert.deepEqual(current.archivedApplications,[w.archivedApplications[1]]);
+  assert.deepEqual(current.docs,[{id:'doc'},{id:'draft',content:'원문'}]);
+  assert.deepEqual(current.interviews,w.interviews);
+  assert.equal((await jsonRequest('applications',{jobId:job.id,company:job.company,role:job.role},'POST')).status,404);
+  assert.equal((await request(route,cookie,'DELETE')).status,404);
+});
+
+test('공고 삭제 · 다른 전형과 첨부 파일, 이전 하위 페이지 첨부, 확인 뒤 변경을 보호', async t => {
+  const db = JSON.parse(database()), w = db.users.u.workspace;
+  w.applications[0].status='전형 진행';
+  w.applications.push({id:'interest',jobId:'two',status:'관심'});
+  w.jobs[0].pages[0].children=[{attachmentIds:['pdf']}];
+  w.jobs.push({id:'linked',attachmentIds:['pdf']},{id:'editable',company:'가상별',role:'기획'});
+  w.attachments=[{id:'pdf',name:'샘플.pdf'}];
+  const {file}=await fixture(t,JSON.stringify(db));
+  for(const [id,hint] of [['two',/보관함/],['one',/첨부/],['linked',/첨부/]]) {
+    const result=await request('jobs/'+id,cookie,'DELETE');
+    assert.equal(result.status,409);
+    assert.match((await result.json()).message,hint);
+  }
+  const route='jobs/editable';
+  const plan=(await (await request(route+'/deletion')).json()).data;
+  assert.equal((await jsonRequest(route,{role:'변경'})).status,200);
+  assert.equal((await jsonRequest(route,{version:plan.version},'DELETE')).status,409);
+  const current=JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace;
+  assert.deepEqual(current.jobs.slice(0,3),w.jobs.slice(0,3));
+  assert.equal(current.jobs.at(-1).role,'변경');
+  assert.deepEqual(current.applications,w.applications);
+  assert.deepEqual(current.attachments,w.attachments);
+});
+
+test('공고 삭제 · 추천 원본과 관심 제거, 같은 출처와 URL 재수신 차단, 수동 추가 허용', async t => {
+  await fixture(t,database());
+  const route='discovery/postings';
+  const post=(path,data)=>jsonRequest(path,data,'POST');
+  const raw={company:'예시우주',title:'개발',url:'https://example.org/j/1',externalId:'test-id'};
+  const item=(await (await post(route,raw)).json()).data;
+  const decision=route+'/'+item.id+'/decision';
+  const {job,application}=(await (await post(decision,{decision:'registered'})).json()).data;
+  const path='jobs/'+job.id;
+  const plan=(await (await request(path+'/deletion')).json()).data;
+  assert.equal(plan.postings,1);
+  const rpc=(method,params)=>jsonRequest('mcp',{jsonrpc:'2.0',id:1,method,params},'POST',bearer).then(r=>r.json());
+  const listing=await rpc('tools/list',{});
+  assert.ok(!listing.result.tools.some(tool=>/delete|remove/.test(tool.name)));
+  assert.equal((await jsonRequest(path,{version:plan.version},'DELETE')).status,204);
+  assert.equal((await post(decision,{decision:'registered'})).status,404);
+  for(const payload of [{...raw,url:raw.url+'-new'},{...raw,externalId:'changed',url:raw.url+'?utm_source=test'}]){
+    assert.equal((await post(route,payload)).status,409);
+  }
+  const data=(await (await request('bootstrap')).json()).data;
+  assert.ok(!data.jobs.some(j=>j.id===job.id));
+  assert.ok(!data.applications.some(a=>a.id===application.id));
+  assert.ok(!data.discovery.items.some(p=>p.id===item.id));
+  const replay=await rpc('tools/call',{name:'folio_add_recommendations',arguments:{postings:[{...raw,manualRestore:true}]}});
+  assert.match(JSON.stringify(replay.result),/삭제한 추천 공고/);
+  assert.equal((await post(route,{...raw,manualRestore:true})).status,201);
+  assert.equal((await post('jobs',{company:raw.company,role:raw.title,url:raw.url})).status,201);
+});
+
+
+test('공고 삭제 · 저장 실패 시 공고, 추천과 보관 기록 모두 유지', async t => {
+  const db=JSON.parse(database()), w=db.users.u.workspace;
+  const posting={id:'original',savedJobId:'one',url:'https://example.org/original',sources:[]};
+  w.discovery={items:[posting],deleted:[]};
+  w.archivedApplications=[{id:'archive',jobId:'one',status:'지원 준비'}];
+  const {file}=await fixture(t,JSON.stringify(db));
+  const route='jobs/one', plan=(await (await request(route+'/deletion')).json()).data;
+  fs.mkdirSync(file+'.tmp');
+  assert.equal((await jsonRequest(route,{version:plan.version},'DELETE')).status,500);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace,w);
+  const latest=(await (await request(route+'/deletion')).json()).data;
+  assert.deepEqual(latest,plan);
+});

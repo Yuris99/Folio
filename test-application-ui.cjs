@@ -28,6 +28,14 @@ async function api(route, data) {
 before(async () => {
   assert(!fs.existsSync(path.join(__dirname, '.env')), 'Use an isolated checkout without .env');
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-ui-'));
+  // A second synthetic session lets the deletion test switch accounts after opening the dialog.
+  fs.writeFileSync(path.join(dir,'db.json'),JSON.stringify({
+    users:{other:{id:'other',providerId:'fixture',name:'가상 사용자',email:'other@example.org',workspace:{
+      jobs:[{id:'prior',company:'가상서점',role:'운영'}],applications:[],
+      docs:[{id:'old-doc',title:'과거 지원서',jobId:'prior',content:'보존할 글'}]
+    }}},
+    sessions:{other:{userId:'other',expiresAt:'2099-01-01'}}
+  }));
   server = spawn(process.execPath, ['server.js'], {
     cwd: __dirname, stdio: ['ignore', 'pipe', 'inherit'],
     env: { ...process.env, FOLIO_DATA_DIR: dir, PORT: String(port), NODE_ENV: 'development',
@@ -1785,4 +1793,243 @@ test('면접 구분 · 임원 면접 날짜를 실무 면접으로 채우지 않
     interviews:[{...guideInterview,type:'실무 면접'}]
   });
   assert.match(await card(guideJob.company).locator('.app-card-next').innerText(), /날짜 미정/);
+});
+
+const vaultCard = company => page.locator('.job-vault-card').filter({hasText:company});
+const deleteDialog = () => page.getByRole('dialog',{name:'공고 삭제',exact:true});
+const deleteButton = scope => scope.getByRole('button',{name:'삭제',exact:true});
+async function deletionShot(name) {
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (process.env.FOLIO_SHOTS) {
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    await page.screenshot({path:path.join(process.env.FOLIO_SHOTS,name+'.jpg'),quality:82});
+  }
+}
+
+test('공고 삭제 · 390px 관심에서 바로 취소·삭제, 새로고침과 추천 재전송', async () => {
+  const raw={company:'가상은하',title:'플랫폼 개발자',url:'https://example.org/galaxy'};
+  const posting=await api('discovery/postings',raw);
+  const {job}=await api('discovery/postings/'+posting.id+'/decision',{decision:'registered'});
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(origin+'/?view=applications');
+  const row=card(raw.company);
+  await row.waitFor();
+  await row.evaluate(el=>el.scrollIntoView({block:'center'}));
+  await deletionShot('phone-interest');
+  await deleteButton(row).click();
+  const modal=deleteDialog();
+  await modal.getByText(/되돌릴 수 없/).waitFor();
+  for (const part of [raw.company,raw.title,'관심 1건','추천 공고 1건']) assert.ok((await modal.innerText()).includes(part),part);
+  await deletionShot('phone-confirm');
+  await modal.getByRole('button',{name:'취소'}).click();
+  assert.ok((await api('bootstrap')).jobs.some(j=>j.id===job.id));
+  await deleteButton(row).click();
+  await deleteButton(modal).click();
+  await row.waitFor({state:'detached'});
+  assert.equal((await page.request.post(origin+'/api/v1/discovery/postings',{data:raw})).status(),409);
+  await page.reload();
+  await page.getByRole('button',{name:'지원 추가',exact:true}).waitFor();
+  assert.equal(await row.count(),0);
+  const data=await api('bootstrap');
+  assert.ok(!data.discovery.items.some(item=>item.id===posting.id));
+  assert.ok(!data.jobs.some(j=>j.id===job.id));
+  await page.goto(origin+'/?view=recommendations');
+  await page.getByRole('button',{name:'+ 공고 추가',exact:true}).first().click();
+  const add=page.getByRole('dialog',{name:'추천 공고 추가'});
+  await add.getByLabel('회사명').fill(raw.company);
+  await add.getByRole('textbox',{name:'공고 제목 (필수)'}).fill(raw.title);
+  await add.getByRole('textbox',{name:'공고 URL (필수)'}).fill(raw.url);
+  await add.getByRole('button',{name:'공고 추가',exact:true}).click();
+  await page.getByRole('dialog',{name:raw.title,exact:true}).waitFor();
+  const restored=await api('bootstrap');
+  assert.ok(restored.discovery.items.some(p=>p.url===raw.url && p.id!==posting.id));
+  assert.ok(!restored.applications.some(a=>a.jobId===job.id));
+});
+
+test('공고 삭제 · PC 보관 표시와 필터, 카드와 상세에서 확인, 별도 면접 보존', async () => {
+  const company='가상물결', role='서비스 기획';
+  const item=await api('applications',{company,role,status:'관심',memo:'기획 메모'});
+  const interview=await api('interviews',{company,role,date:'2099-02-10',type:'기술 면접'});
+  await page.request.delete(origin+'/api/v1/applications/'+item.id,{failOnStatusCode:true});
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto(origin+'/?view=jobs');
+  const row=vaultCard(company);
+  assert.equal(await row.locator('.job-status').innerText(),'보관됨');
+  const filter=page.getByLabel('공고 지원 상태 필터');
+  await filter.selectOption('관심');
+  assert.equal(await row.count(),0);
+  await filter.selectOption('보관됨');
+  await row.waitFor();
+  await deletionShot('pc-vault');
+  await deleteButton(row).click();
+  await deleteDialog().getByText(/보관된 지원 1건/).waitFor();
+  await page.keyboard.press('Escape');
+  await row.getByText(company,{exact:true}).click();
+  await deleteButton(page.locator('.job-workspace')).click();
+  await deleteDialog().getByText(/되돌릴 수 없/).waitFor();
+  await deletionShot('pc-confirm');
+  await deleteButton(deleteDialog()).click();
+  await row.waitFor({state:'detached'});
+  await page.waitForURL(url=>!url.searchParams.has('job'));
+  const data=await api('bootstrap');
+  assert.ok(!data.archivedApplications.some(a=>a.id===item.id));
+  assert.ok(data.interviews.some(i=>i.id===interview.id));
+});
+
+test('공고 삭제 · 진행 중인 지원 및 첨부 보호와 독립 공고 삭제', async () => {
+  const company='가상연구소', role='연구원';
+  const app=await api('applications',{company,role,status:'지원 준비'});
+  const linked=await api('jobs',{company:'가상도서관',role,skills:[],attachmentIds:['sample']});
+  const free=await api('jobs',{company:'가상초원',role,skills:[]});
+  await page.goto(origin+'/?view=jobs');
+  for(const [name,hint] of [[company,/보관함으로 이동/],[linked.company,/첨부 파일/]]){
+    await deleteButton(vaultCard(name)).click();
+    await deleteDialog().getByText(hint).waitFor();
+    assert.equal(await deleteButton(deleteDialog()).count(),0);
+    await page.keyboard.press('Escape');
+  }
+  await deleteButton(vaultCard(free.company)).click();
+  await deleteButton(deleteDialog()).click();
+  await vaultCard(free.company).waitFor({state:'detached'});
+  const data=await api('bootstrap');
+  assert.ok(data.applications.some(a=>a.id===app.id));
+  assert.ok(data.jobs.some(j=>j.id===linked.id));
+  assert.ok(!data.jobs.some(j=>j.id===free.id));
+});
+
+
+test('공고 삭제 · 확인창을 열고 다른 계정으로 바뀌면 삭제하지 않음', async () => {
+  const job=await api('jobs',{company:'가상열기구',role:'설계',skills:[]});
+  await page.goto(origin+'/?view=jobs');
+  await deleteButton(vaultCard(job.company)).click();
+  await deleteButton(deleteDialog()).waitFor();
+  const context=page.context(), session=(await context.cookies(origin)).find(c=>c.name==='folio_session');
+  try {
+    await context.addCookies([{...session,value:'other'}]);
+    await deleteButton(deleteDialog()).click();
+    await deleteDialog().getByRole('alert').filter({hasText:'공고를 찾을 수 없습니다'}).waitFor();
+    assert.equal(await deleteButton(deleteDialog()).count(),0);
+  } finally {
+    await context.addCookies([session]);
+  }
+  assert.ok((await api('bootstrap')).jobs.some(j=>j.id===job.id));
+});
+
+test('공고 삭제 · 이전 문서의 연결 해제를 알리고 본문과 제목 유지', async () => {
+  const context=page.context(), session=(await context.cookies(origin)).find(c=>c.name==='folio_session');
+  try {
+    await context.addCookies([{...session,value:'other'}]);
+    await page.goto(origin+'/?view=jobs');
+    const row=vaultCard('가상서점');
+    await deleteButton(row).click();
+    await deleteDialog().getByText(/지원 문서 1건은 연결만/).waitFor();
+    await deleteButton(deleteDialog()).click();
+    await row.waitFor({state:'detached'});
+    assert.deepEqual((await api('bootstrap')).docs,[{id:'old-doc',title:'과거 지원서',content:'보존할 글'}]);
+  } finally {
+    await context.addCookies([session]);
+  }
+});
+
+test('삭제 보완 · 옛 서버의 경로 없음은 업데이트 안내로 표시', async () => {
+  const job = await api('jobs',{company:'가상구름길',role:'설계',skills:[]});
+  await page.goto(origin+'/?view=jobs');
+  const row = vaultCard(job.company);
+  const missing = route => route.fulfill({status:404,json:{code:'NOT_FOUND',message:'API 경로를 찾을 수 없습니다.'}});
+  for (const preview of [true,false]) {
+    const path = '**/api/v1/jobs/'+job.id+(preview ? '/deletion' : '');
+    await page.route(path,missing);
+    try {
+      await deleteButton(row).click();
+      if (!preview) await deleteButton(deleteDialog()).click();
+      assert.match(await deleteDialog().getByRole('alert').innerText(), /서버가 아직 업데이트되지 않았어요/);
+      assert.equal(await deleteButton(deleteDialog()).count(),0);
+      await page.keyboard.press('Escape');
+      assert.ok(await row.isVisible());
+    } finally { await page.unroute(path,missing); }
+  }
+  assert.ok((await api('bootstrap')).jobs.some(j=>j.id===job.id));
+});
+
+for (const stage of ['확인 전','확인 후','삭제 응답 유실']) {
+  test('삭제 보완 · '+stage+'에 사라진 공고의 목록 자동 갱신', async () => {
+    const job = await api('jobs',{company:'가상등대 '+stage,role:'운영',skills:[]});
+    await page.goto(origin+'/?view=jobs');
+    const row = vaultCard(job.company);
+    await row.waitFor();
+    const path = 'jobs/'+job.id;
+    if (stage !== '확인 전') {
+      await deleteButton(row).click();
+      await deleteButton(deleteDialog()).waitFor();
+    }
+    if (stage === '삭제 응답 유실') {
+      await page.route('**/api/v1/'+path,async route=>{
+        assert.equal((await route.fetch()).status(),204);
+        await route.abort('connectionreset');
+      },{times:1});
+    } else {
+      const {version} = await api(path+'/deletion');
+      await page.request.delete(origin+'/api/v1/'+path,{data:{version},failOnStatusCode:true});
+    }
+    const other = await api('jobs',{company:'가상새별 '+stage,role:'기획',skills:[]});
+    await deleteButton(stage === '확인 전' ? row : deleteDialog()).click();
+    await vaultCard(other.company).waitFor();
+    assert.equal(await row.count(),0);
+    assert.equal(await deleteDialog().count(),0);
+  });
+}
+
+test('삭제 보완 · 390px 공고보관함 삭제 버튼 높이 40px 이상', async () => {
+  const job = await api('jobs',{company:'가상가로수',role:'편집',skills:[]});
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(origin+'/?view=jobs');
+  const button = deleteButton(vaultCard(job.company));
+  await button.waitFor();
+  const {height} = await button.boundingBox();
+  assert.ok(height>=40, '삭제 버튼 높이 '+height+'px');
+});
+
+test('삭제 보완 · 요청이 서버에 닿지 않으면 목록만 갱신하고 공고 유지', async () => {
+  const job = await api('jobs',{company:'가상해안길',role:'기획',skills:[]});
+  await page.goto(origin+'/?view=jobs');
+  const row = vaultCard(job.company);
+  await deleteButton(row).click();
+  await deleteButton(deleteDialog()).waitFor();
+  const other = await api('jobs',{company:'가상보름달',role:'설계',skills:[]});
+  const path = '**/api/v1/jobs/'+job.id;
+  let requests = 0;
+  const abort = route => { requests++; return route.abort('connectionreset'); };
+  await page.route(path,abort);
+  try {
+    await deleteButton(deleteDialog()).click();
+    await deleteDialog().getByRole('alert').waitFor();
+    await vaultCard(other.company).waitFor();
+    assert.ok(await row.isVisible());
+    assert.equal(requests,1);
+    assert.ok((await api('bootstrap')).jobs.some(j=>j.id===job.id));
+  } finally { await page.unroute(path,abort); }
+});
+
+test('삭제 보완 · 닫은 확인창의 늦은 목록 갱신이 다른 공고의 편집을 닫지 않음', async () => {
+  const gone = await api('jobs',{company:'가상노을',role:'기획',skills:[]});
+  const other = await api('jobs',{company:'가상단풍',role:'개발',skills:[]});
+  await page.goto(origin+'/?view=jobs');
+  const row = vaultCard(gone.company);
+  await row.getByText(gone.company,{exact:true}).click();
+  const path = 'jobs/'+gone.id;
+  const {version} = await api(path+'/deletion');
+  await page.request.delete(origin+'/api/v1/'+path,{data:{version},failOnStatusCode:true});
+
+  const editor = page.locator('.job-overview-edit');
+  await duringSave('/api/v1/bootstrap', () => deleteButton(page.locator('.job-workspace')).click(), async () => {
+    await deleteDialog().getByRole('button',{name:'취소'}).click();
+    await page.getByRole('button',{name:'← 공고 목록'}).click();
+    await vaultCard(other.company).getByText(other.company,{exact:true}).click();
+    await page.getByRole('button',{name:'공고 편집',exact:true}).click();
+    await editor.getByLabel('회사명').fill('');
+    await editor.getByLabel('공고 내용').fill('아직 저장할 수 없는 초안');
+  });
+  await row.waitFor({state:'detached'});
+  assert.equal(new URL(page.url()).searchParams.get('job'),other.id);
+  assert.equal(await editor.getByLabel('공고 내용').inputValue(),'아직 저장할 수 없는 초안');
 });

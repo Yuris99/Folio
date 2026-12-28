@@ -109,7 +109,7 @@ export const api = {
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   bootstrap: () => request<Workspace>('/bootstrap'),
   discoveryStatus: () => request<DiscoveryStatus>('/discovery/status'),
-  addDiscoveredJob: (payload: NewPostingPayload) => request<DiscoveredJob>('/discovery/postings', json('POST', payload)),
+  addDiscoveredJob: (payload: NewPostingPayload) => request<DiscoveredJob>('/discovery/postings', json('POST', { ...payload, manualRestore: true })),
   // Keep the collected identity as a tombstone so the next collection cannot revive it.
   deleteDiscoveredJob: (id: string) => request<void>(`/discovery/postings/${id}`, { method: 'DELETE' }),
   setDiscoveredJobTags: (id: string, tags: string[]) => request<DiscoveredJob>(`/discovery/postings/${id}`, json('PATCH', { tags })),
@@ -143,6 +143,8 @@ export const api = {
   updateCareerFact: (id: string, payload: Partial<CareerFact>) => request<CareerFact>(`/career-facts/${id}`, json('PATCH', payload)),
   deleteCareerFact: (id: string) => request<void>(`/career-facts/${id}`, { method: 'DELETE' }),
   createJob: (payload: Omit<Job, 'id'>) => request<Job>('/jobs', json('POST', payload)),
+  jobDeletion: (id: string) => request<{ version: string; company: string; role: string; interests: number; archived: number; postings: number; documents: number; notes: boolean; analysis: boolean }>(`/jobs/${id}/deletion`),
+  deleteJob: (id: string, version: string) => request<void>(`/jobs/${id}`, json('DELETE', { version })),
   updateJob: (id: string, payload: Partial<Job>) => request<Job>(`/jobs/${id}`, json('PATCH', payload)),
   async createApplication(payload: CreateApplicationPayload) {
     const options = json('POST', payload);

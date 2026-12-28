@@ -11,7 +11,7 @@ import { DeadlineCountdown } from '../components/DeadlineCountdown';
 import { Icon } from '../components/Icon';
 import { JobLinks } from '../components/JobLinks';
 import { PriorityEditor, type PriorityInput } from '../components/PriorityEditor';
-import { JobWorkspace } from '../components/JobWorkspace';
+import { JobDeleteDialog, JobWorkspace } from '../components/JobWorkspace';
 import { useFormSave, usePendingAction } from '../hooks/usePendingAction';
 import type { ApplicationWrites, Mutation } from '../hooks/useFolio';
 import type { ApplicationPayload, ApplicationProcessStep, DocumentResult, Job, View, Workspace } from '../types';
@@ -121,6 +121,7 @@ export function ApplicationsPage({ workspace, navigate, mutate, writes, leaveGua
   const [sortBy, setSortBy] = useState<ApplicationSort>(() => { const value = new URLSearchParams(window.location.search).get('sort'); return (scoring || !['priority','grade'].includes(value || '')) && ['recent', 'priority', 'grade', 'deadline', 'waiting', 'company'].includes(value || '') ? value as ApplicationSort : 'deadline'; });
   const [pinFirst, setPinFirst] = useState(true);
   const [consideringOnly, setConsideringOnly] = useState(false);
+  const [deleting, setDeleting] = useState<Job>();
   const [workspaceJobId, setWorkspaceJobId] = useState<string | null>(null);
   const [jobDraft, setJobDraft] = useState<Partial<Job>>({});
   const [appliedAt, setAppliedAt] = useState('');
@@ -664,7 +665,7 @@ export function ApplicationsPage({ workspace, navigate, mutate, writes, leaveGua
             ? <div className="app-card-cell app-card-date"><small>접수</small><strong>{received}</strong>{job.alwaysOpen && <span>상시 채용</span>}{documentSelect}</div>
             : <div className={`app-card-cell app-card-date ${urgentDeadline ? 'is-urgent' : ''}`}><small>{urgentDeadline ? '공고 마감 임박' : '공고 마감'}</small><strong className="cell-line"><span className="cell-text">{job.alwaysOpen ? '상시 채용' : dateLabel(job.deadline)}</span>{!job.alwaysOpen && deadlineDays !== null && <em className="dday">{deadlineDays >= 0 ? ddayText(deadlineDays) : '마감'}</em>}</strong><span>{application.appliedAt ? '접수 ' : ''}{received}</span><DeadlineCountdown deadline={job.deadline} compact />{documentSelect}</div>}
       </>}
-      <div className="app-card-actions"><select value={normalizedStatus} onChange={(event) => void changeApplicationStatus(application, event.target.value).catch(() => undefined)} aria-label="상태 변경">{applicationStatuses.map((status) => <option key={status}>{status}</option>)}</select><button className={`icon-btn pin ${application.pinned ? 'active' : ''}`} onClick={() => void togglePin(application).catch(() => undefined)} aria-label={application.pinned ? '상단 고정 해제' : '상단 고정'} title={application.pinned ? '상단 고정 해제' : '상단에 고정'}><Icon name="star" size={15} /></button><button className="icon-btn" onClick={() => open(application.id)} aria-label="지원 수정" title="수정"><Icon name="edit" size={15} /></button></div>
+      <div className="app-card-actions">{application.status === '관심' && <button type="button" className="button small danger delete-job" onClick={() => setDeleting(job)}>삭제</button>}<select value={normalizedStatus} onChange={(event) => void changeApplicationStatus(application, event.target.value).catch(() => undefined)} aria-label="상태 변경">{applicationStatuses.map((status) => <option key={status}>{status}</option>)}</select><button className={`icon-btn pin ${application.pinned ? 'active' : ''}`} onClick={() => void togglePin(application).catch(() => undefined)} aria-label={application.pinned ? '상단 고정 해제' : '상단 고정'} title={application.pinned ? '상단 고정 해제' : '상단에 고정'}><Icon name="star" size={15} /></button><button className="icon-btn" onClick={() => open(application.id)} aria-label="지원 수정" title="수정"><Icon name="edit" size={15} /></button></div>
     </article>;
   }),
     [visibleApplications, workspace, jobsById, scoring, currentTime, advancing.pending, mutate, navigate]);
@@ -714,6 +715,7 @@ export function ApplicationsPage({ workspace, navigate, mutate, writes, leaveGua
         action={<button className="button primary" onClick={() => navigate('jobs')}>{workspace.jobs.length ? '저장한 공고에서 시작' : '공고부터 저장하기'}</button>} />}
       {!!workspace.applications.length && !visibleApplications.length && <EmptyState title="조건에 맞는 지원이 없습니다." description="검색어나 필터를 바꾸거나 전체 지원을 확인하세요." action={<button className="button" onClick={showAll}>전체 지원 보기</button>} />}
     </div>
+    {deleting && <JobDeleteDialog job={deleting} mutate={mutate} onClose={() => setDeleting(undefined)} />}
     {workspaceJobId && (() => { const job = workspace.jobs.find((item) => item.id === workspaceJobId); return job ? <Modal title={`${job.company} · ${job.role}`} kicker="JOB INFO & NOTES" wide onClose={() => setWorkspaceJobId(null)}><JobWorkspace job={job} attachments={workspace.attachments} mutate={mutate} onBack={() => setWorkspaceJobId(null)} /></Modal> : null; })()}
     {modalOpen && <Modal title={editing ? '지원 수정' : fromJob ? '지원서 작성' : '지원 추가'} kicker="APPLICATION" onClose={save.pending ? undefined : closeDraft}><form ref={formRef} className="application-form" key={editingId || 'new'} onSubmit={submit} aria-busy={save.pending} inert={save.pending}
       onInput={clearFieldError} onInvalidCapture={(event) => {
