@@ -7,7 +7,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { pipeline } = require('node:stream/promises');
 const discovery = require('./lib/job-discovery');
 const watch = require('./lib/watch-companies');
-const { createMcp } = require('./lib/folio-mcp');
+const { createMcp, kstToday } = require('./lib/folio-mcp');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'dist');
@@ -114,7 +114,7 @@ function ensureCareerVault(workspace) {
   for(const item of p.educations||[])if(item.school)facts.push(careerFact('education',item.school,item.major,[item.startDate,item.endDate].filter(Boolean).join(' ~ '),[item.degree,item.status,item.gpa,item.description].filter(Boolean).join(' · ')));
   for(const item of p.experiences||[])if(item.company||item.position)facts.push(careerFact('experience',item.position||item.company,item.company,[item.startDate,item.endDate].filter(Boolean).join(' ~ '),[item.department,item.employmentType,item.description].filter(Boolean).join(' · '),item.achievements));
   for(const item of p.projects||[])if(item.name)facts.push(careerFact('project',item.name,item.organization,[item.startDate,item.endDate].filter(Boolean).join(' ~ '),[item.role,item.description,item.url].filter(Boolean).join(' · '),item.achievements,String(item.tech||'').split(',').map(x=>x.trim())));
-  for(const item of p.certifications||[])if(item.name)facts.push(careerFact('certification',item.name,item.issuer,item.acquiredDate,item.credentialId));
+  for(const item of p.certifications||[])if(item.name)facts.push(careerFact('certification',item.name,item.issuer,item.acquiredDate));
   for(const item of p.languages||[])if(item.name)facts.push(careerFact('language',item.name,'',item.acquiredDate,[item.level,item.score].filter(Boolean).join(' · ')));
   for(const item of p.awards||[])if(item.name)facts.push(careerFact('activity',item.name,item.issuer,item.date,item.description));
   if((p.skills||[]).length)facts.push(careerFact('skill','보유 기술','','','검증된 기술 및 도구','',p.skills));
@@ -588,7 +588,7 @@ function advanceApplication(item,payload) {
   let index=steps.findIndex(step=>step.status==='진행 중');if(index<0)index=steps.findIndex(step=>step.status==='예정');
   if(index<0)return null;
   const step=steps[index],passed=payload.result!=='불합격',isDocument=String(step.name||'').includes('서류');
-  const today=new Date(Date.now()+9*3600_000).toISOString().slice(0,10);
+  const today=kstToday();
   step.status='완료';
   if(passed){
     if(!isDocument)step.result='합격';
@@ -776,7 +776,7 @@ async function handleApi(req,res,url) {
   if(method==='GET'&&route==='/api/v1/calendar/status')return ok(res,{connected:Boolean(user.googleCalendar?.refreshToken),lastSyncedAt:user.googleCalendar?.lastSyncedAt||'',configured:Boolean(GOOGLE_CLIENT_ID&&GOOGLE_CLIENT_SECRET)});
   if(method==='GET'&&route==='/api/v1/calendar/connect')return googleCalendarStart(req,res,url,user);
   if(method==='POST'&&route==='/api/v1/calendar/disconnect'){saveUser(user,{googleCalendar:undefined});res.writeHead(204);return res.end();}
-  if(method==='GET'&&route==='/api/v1/account/export')return send(res,200,{data:exportWorkspace({...user,workspace:w})},{'Content-Disposition':`attachment; filename="folio-export-${new Date().toISOString().slice(0,10)}.json"`,'Cache-Control':'no-store'});
+  if(method==='GET'&&route==='/api/v1/account/export')return send(res,200,{data:exportWorkspace({...user,workspace:w})},{'Content-Disposition':`attachment; filename="folio-export-${kstToday()}.json"`,'Cache-Control':'no-store'});
   let fileMatch=route.match(/^\/api\/v1\/files\/([^/]+)$/);
   if(fileMatch&&method==='GET'){
     const item=(w.attachments||[]).find(x=>x.id===fileMatch[1]);if(!item)return fail(res,404,'파일을 찾을 수 없습니다.','NOT_FOUND');
@@ -883,7 +883,7 @@ async function handleApi(req,res,url) {
       for(const item of payload.educations||[])if(item?.school)derived.push({category:'education',title:item.school,organization:item.school,period:[item.startDate,item.endDate].filter(Boolean).join(' ~ '),description:[item.major,item.degree,item.status,item.description].filter(Boolean).join(' · ')});
       for(const item of payload.experiences||[])if(item?.company||item?.position)derived.push({category:'experience',title:item.position||item.company,organization:item.company,period:[item.startDate,item.endDate].filter(Boolean).join(' ~ '),description:[item.department,item.employmentType,item.description].filter(Boolean).join(' · '),achievements:item.achievements});
       for(const item of payload.projects||[])if(item?.name)derived.push({category:'project',title:item.name,organization:item.organization,period:[item.startDate,item.endDate].filter(Boolean).join(' ~ '),description:[item.role,item.description,item.url].filter(Boolean).join(' · '),achievements:item.achievements,skills:cleanText(item.tech).split(',').map(x=>x.trim()).filter(Boolean)});
-      for(const item of payload.certifications||[])if(item?.name)derived.push({category:'certification',title:item.name,organization:item.issuer,period:item.acquiredDate,description:item.credentialId});
+      for(const item of payload.certifications||[])if(item?.name)derived.push({category:'certification',title:item.name,organization:item.issuer,period:item.acquiredDate});
       for(const item of payload.languages||[])if(item?.name)derived.push({category:'language',title:item.name,period:item.acquiredDate,description:[item.level,item.score].filter(Boolean).join(' · ')});
       for(const item of payload.awards||[])if(item?.name)derived.push({category:'activity',title:item.name,organization:item.issuer,period:item.date,description:item.description});
     }

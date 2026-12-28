@@ -534,6 +534,46 @@ async function checkApplicationReads(callTool, cookie, userId) {
     assert.equal('phone' in career.structuredContent.profile,false,'contact details stay out by default');
     assert.equal(career.structuredContent.waitingForReview,1);
     assert.deepEqual(career.structuredContent.verifiedFacts.map(f=>f.title),['Folio','React 제품 개발']);
+
+    const samples = {activities:[{name:'가상 활동',verified:true,phone:'hidden',attachmentIds:['hidden']},
+      {name:'hidden',verified:false},{name:'hidden'}],projects:[{name:'가상 과제',verified:true,tech:'JS, TS'}],
+      certifications:[{name:'가상 자격',credentialId:'hidden',verified:true}],
+      languages:[{name:'가상 어학',verified:true}],educations:[{school:'가상 학교',verified:true}],
+      experiences:[{company:'가상 회사',verified:true}],awards:[{name:'가상 수상',verified:true}],
+      militaryServices:[{role:'가상 보직',verified:true}]};
+    await json('/api/v1/profile',{method:'PUT',body:JSON.stringify(samples)},cookie);
+    const beforeRead=(await json('/api/v1/bootstrap',{},cookie)).data.data;
+    const read=(await callTool('folio_get_career')).structuredContent;
+    assert.equal(read.verifiedFacts.length,10);
+    assert.deepEqual(read.verifiedFacts.find(f=>f.title==='가상 과제').skills,['JS','TS']);
+    assert.doesNotMatch(JSON.stringify(read),/hidden|credentialId|attachmentIds/);
+    const afterRead=(await json('/api/v1/bootstrap',{},cookie)).data.data;
+    assert.deepEqual(afterRead.profile,beforeRead.profile);
+    assert.deepEqual(afterRead.careerFacts,beforeRead.careerFacts);
+    const importedCert=await json('/api/v1/career-import',{method:'POST',body:JSON.stringify({
+      format:'folio-career-import', version:1, certifications:[{name:'가상 수료증',credentialId:'private-number'}]
+    })},cookie);
+    const certification=importedCert.data.data.workspace.careerFacts.find(f=>f.title==='가상 수료증');
+    await json('/api/v1/career-facts/'+certification.id,{method:'PATCH',body:JSON.stringify({status:'verified'})},cookie);
+    const importedRead=(await callTool('folio_get_career')).structuredContent;
+    assert.ok(importedRead.verifiedFacts.some(f=>f.title==='가상 수료증'));
+    assert.doesNotMatch(JSON.stringify(importedRead),/private-number/);
+    const privateFact=await json('/api/v1/career-facts',{method:'POST',body:JSON.stringify({
+      title:'가상 학교', category:'education', sensitive:true, status:'excluded'
+    })},cookie);
+    await json('/api/v1/profile',{method:'PUT',body:JSON.stringify({
+      educations:[{school:'가상 학교',major:'가상 전공',description:'hidden school copy',verified:true}]
+    })},cookie);
+    for(const status of ['excluded','verified','review']){
+      const updated=await json('/api/v1/career-facts/'+privateFact.data.data.id,{method:'PATCH',body:JSON.stringify({status})},cookie);
+      assert.equal(updated.data.data.status,status);
+      const visible=(await callTool('folio_get_career')).structuredContent.verifiedFacts;
+      assert.doesNotMatch(JSON.stringify(visible),/가상 학교|hidden school copy/);
+      assert.deepEqual(visible,importedRead.verifiedFacts.filter(f=>f.category!=='education'));
+    }
+    const {kstToday}=require('./lib/folio-mcp');
+    assert.equal(kstToday(Date.parse('2026-12-31T14:59:59Z')),'2026-12-31');
+    assert.equal(kstToday(Date.parse('2026-12-31T15:00:00Z')),'2027-01-01');
     const missing=await callTool('folio_get',{section:'tasks',id:'nope'});
     assert.equal(missing.isError,true);
     const unknown=await rpc({jsonrpc:'2.0',id:9,method:'tools/call',params:{name:'folio_delete_everything',arguments:{}}});

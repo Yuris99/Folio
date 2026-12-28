@@ -1,5 +1,6 @@
 import { DateInput } from '../components/DateInput';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { matchesInterview } from "../today";
+import { useLayoutEffect, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApplicationConflict } from '../api';
 import { EmptyState, FormSaveError, PageHead } from '../components/Common';
 import { expectedGradeOf } from '../recommendations';
@@ -53,7 +54,8 @@ function canKeepDraft(base: RecordView, current: RecordView, draft: ApplicationP
   }) && previous.some((step,i) => step.status !== '완료' && incoming[i].status === '완료');
 }
 
-export function ApplicationsPage({ workspace, navigate, mutate, writes }: {
+export function ApplicationsPage({ workspace, navigate, mutate, writes, leaveGuard }: {
+  leaveGuard: { current: (() => boolean) | null };
   workspace: Workspace;
   navigate: (view: View, params?: Record<string, string>) => void;
   mutate: Mutation;
@@ -192,6 +194,54 @@ export function ApplicationsPage({ workspace, navigate, mutate, writes }: {
     ((firstStep.dateTbd ? '' : firstStep.date) !== deadline || (firstStep.timeTbd && deadline.includes('T')));
   const canAlign = separateDate && Boolean(deadline) && ['예정', '진행 중'].includes(firstStep.status);
   const aligning = canAlign && alignStepId === firstStep.id;
+  // FormData includes the uncontrolled checkbox and rejection memo. Steps and scores live outside named fields.
+  const formRef = useRef<HTMLFormElement>(null);
+  const originalDraft = useRef('');
+  const submittedDraft = useRef('');
+  function draftValue() {
+    const fields = formRef.current ? Object.fromEntries(new FormData(formRef.current)) : {};
+    return JSON.stringify({ fields, alwaysOpen, processSteps, priorityInput, aligning });
+  }
+  function changed() {
+    return modalOpen && draftValue() !== originalDraft.current;
+  }
+  function mayLeave() {
+    return !save.pending && (!changed() || window.confirm('저장하지 않은 지원서 내용이 사라집니다. 변경 사항을 버릴까요?'));
+  }
+  function closeDraft() {
+    if (mayLeave()) setModalOpen(false);
+  }
+  useLayoutEffect(() => {
+    submittedDraft.current = '';
+    if (modalOpen) originalDraft.current = draftValue();
+  }, [modalOpen]);
+  useLayoutEffect(() => {
+    // 응답이 끊겼다면 목록에서 실제 저장이 확인된 요청만 비교 기준으로 삼습니다.
+    if (verified && submittedDraft.current) originalDraft.current = submittedDraft.current;
+  }, [verified]);
+  useLayoutEffect(() => {
+    if (!modalOpen) return;
+    const url = window.location.href;
+    leaveGuard.current = () => {
+      if (!mayLeave()) {
+        if (window.location.href !== url) window.history.pushState(null, '', url);
+        return false;
+      }
+      setModalOpen(false);
+      return true;
+    };
+    function warn(event: BeforeUnloadEvent) {
+      if (!changed()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      leaveGuard.current = null;
+      window.removeEventListener('beforeunload', warn);
+    };
+  });
+
   function followsDeadline(step: ApplicationProcessStep) {
     return automaticallyFollowsDeadline(step) || (aligning && step.id === firstStep.id);
   }
@@ -380,6 +430,7 @@ export function ApplicationsPage({ workspace, navigate, mutate, writes }: {
   }
 
   async function persist(data: FormData) {
+    submittedDraft.current = draftValue();
     const stepsEdited = processSteps !== initial.current?.steps;
     // 전형을 직접 편집한 경우에만 이름과 할 일을 정리합니다.
     const originalSteps = initial.current?.steps || [];
@@ -520,6 +571,7 @@ export function ApplicationsPage({ workspace, navigate, mutate, writes }: {
   }
 
   async function remove(id: string) {
+    if (!mayLeave()) return;
     await mutate('공고보관함으로 이동', () => api.deleteApplication(id));
     await syncCalendarAfterStatusChange();
     setModalOpen(false);
@@ -566,15 +618,20 @@ export function ApplicationsPage({ workspace, navigate, mutate, writes }: {
     const processProgress = processStepsForProgress.length ? Math.round((completedSteps / processStepsForProgress.length) * 100) : 0;
     const activeProcessStep = processStepsForProgress.find((step) => step.status === '진행 중') || processStepsForProgress.find((step) => step.status === '예정');
     const legacyProcessDate = processStepsForProgress.length ? '' : application.nextDate;
-    const activeProcessDate = activeProcessStep?.dateTbd ? '' : activeProcessStep?.date || legacyProcessDate;
-    const activeProcessDateLabel = activeProcessStep?.dateTbd
-      ? '날짜 미정'
-      : activeProcessStep?.timeTbd && activeProcessDate
-        ? `${dateLabel(activeProcessDate)} · 시간 미정`
-        : activeProcessDate ? dateLabel(activeProcessDate) : '';
+    const stage = activeProcessStep?.name || (processStepsForProgress.length ? '' : application.nextProcess || application.next);
+    const recordedDate = activeProcessStep?.dateTbd ? '' : activeProcessStep?.date || legacyProcessDate;
+    const interview = !closed && application.status !== '합격' && !recordedDate && (stage || normalizedStatus === '전형 진행')
+      ? workspace.interviews.filter(item => item.date && matchesInterview(job, stage || '면접', item) &&
+          new Date(item.date.includes('T') ? item.date : item.date + 'T23:59:59').getTime() >= currentTime)
+        .sort((a, b) => a.date.localeCompare(b.date))[0]
+      : undefined;
+    const activeProcessDate = recordedDate || interview?.date;
+    const activeProcessDateLabel = recordedDate && activeProcessStep?.timeTbd
+      ? `${dateLabel(recordedDate)} · 시간 미정`
+      : activeProcessDate ? dateLabel(activeProcessDate) : '';
     const processDays = activeProcessDate ? daysUntil(activeProcessDate, new Date(currentTime)) : null;
     const scoreTitle = `${PRIORITY_CRITERIA.map((criterion) => `${criterion.label} ${breakdown.points[criterion.key]}/${criterion.weight}${breakdown.levels[criterion.key] ? '' : '(미입력)'}`).join(' · ')}${breakdown.deadline ? ` · 마감 보너스 +${breakdown.deadline}` : ''}`;
-    const nextLabel = activeProcessStep?.name || (processStepsForProgress.length ? '' : application.nextProcess || application.next) || '미정';
+    const nextLabel = stage || interview?.type || '미정';
     const urgentDeadline = deadlineDays !== null && deadlineDays <= 3 && deadlineDays >= 0;
     const nextUrgent = processDays !== null && processDays >= 0 && processDays <= 3;
     const ddayText = (days: number) => days === 0 ? 'D-DAY' : `D-${days}`;
@@ -658,7 +715,7 @@ export function ApplicationsPage({ workspace, navigate, mutate, writes }: {
       {!!workspace.applications.length && !visibleApplications.length && <EmptyState title="조건에 맞는 지원이 없습니다." description="검색어나 필터를 바꾸거나 전체 지원을 확인하세요." action={<button className="button" onClick={showAll}>전체 지원 보기</button>} />}
     </div>
     {workspaceJobId && (() => { const job = workspace.jobs.find((item) => item.id === workspaceJobId); return job ? <Modal title={`${job.company} · ${job.role}`} kicker="JOB INFO & NOTES" wide onClose={() => setWorkspaceJobId(null)}><JobWorkspace job={job} attachments={workspace.attachments} mutate={mutate} onBack={() => setWorkspaceJobId(null)} /></Modal> : null; })()}
-    {modalOpen && <Modal title={editing ? '지원 수정' : fromJob ? '지원서 작성' : '지원 추가'} kicker="APPLICATION" onClose={save.pending ? undefined : () => setModalOpen(false)}><form className="application-form" key={editingId || 'new'} onSubmit={submit} aria-busy={save.pending} inert={save.pending}
+    {modalOpen && <Modal title={editing ? '지원 수정' : fromJob ? '지원서 작성' : '지원 추가'} kicker="APPLICATION" onClose={save.pending ? undefined : closeDraft}><form ref={formRef} className="application-form" key={editingId || 'new'} onSubmit={submit} aria-busy={save.pending} inert={save.pending}
       onInput={clearFieldError} onInvalidCapture={(event) => {
         explainFieldError(event);
         const section = (event.target as HTMLElement).closest('details');
@@ -760,7 +817,7 @@ export function ApplicationsPage({ workspace, navigate, mutate, writes }: {
         </span>
         {canContinue && <button type="button" className="text-button" onClick={continueDraft}>이어서 수정</button>}
       </div> : <FormSaveError message={save.error} onDismiss={save.clearError} />}
-      <div className="modal-actions application-modal-actions">{editing && !stale && <button type="button" className="button danger" onClick={() => void remove(editing.id)}>보관함으로 이동</button>}<span /><button type="button" className="button ghost" onClick={() => setModalOpen(false)}>{verified ? '닫기' : '취소'}</button><button className="button primary" disabled={save.pending || stale}>{save.pending ? '저장 중…' : '저장'}</button></div>
+      <div className="modal-actions application-modal-actions">{editing && !stale && <button type="button" className="button danger" onClick={() => void remove(editing.id)}>보관함으로 이동</button>}<span /><button type="button" className="button ghost" onClick={closeDraft}>{verified ? '닫기' : '취소'}</button><button className="button primary" disabled={save.pending || stale}>{save.pending ? '저장 중…' : '저장'}</button></div>
     </form></Modal>}
   </>;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Celebrations } from './components/Celebration';
 import { Modal } from './components/Modal';
@@ -28,7 +28,9 @@ function viewFromUrl(): View {
 export default function App() {
   const folio = useFolio();
   const [view, setView] = useState<View>(viewFromUrl);
+  const leaveGuard = useRef<(() => boolean) | null>(null);
   const navigate = useCallback((next: View, params?: Record<string, string>) => {
+    if (leaveGuard.current && !leaveGuard.current()) return;
     setView(next);
     const url = new URL(window.location.href);
     if (next === 'home') url.searchParams.delete('view'); else url.searchParams.set('view', next);
@@ -43,6 +45,7 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
+      if (leaveGuard.current && !leaveGuard.current()) return;
       const next = viewFromUrl();
       const url = new URL(window.location.href);
       const old = url.searchParams.get('view');
@@ -76,7 +79,7 @@ export default function App() {
   const page = {
     settings: <SettingsPage workspace={folio.workspace} mutate={folio.mutate} />,
     home: <HomePage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
-    applications: <ApplicationsPage writes={folio.applicationWrites} workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
+    applications: <ApplicationsPage leaveGuard={leaveGuard} writes={folio.applicationWrites} workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     calendar: <CalendarPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     career: <ProfilePage workspace={folio.workspace} mutate={folio.mutate} onDeleteAccount={folio.deleteAccount} />,
     imports: <ImportsPage mutate={folio.mutate} />,
@@ -86,7 +89,7 @@ export default function App() {
     interviews: <InterviewsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />
   }[view];
 
-  return <Layout view={view} navigate={navigate} user={folio.user} workspace={folio.workspace} syncState={folio.syncState} error={folio.error} onLogout={() => void folio.logout()}>
+  return <Layout view={view} navigate={navigate} user={folio.user} workspace={folio.workspace} syncState={folio.syncState} error={folio.error} onLogout={() => { if (!leaveGuard.current || leaveGuard.current()) void folio.logout(); }}>
     {view !== 'applications' && !folio.refreshFailed && !folio.logoutMessage && folio.applicationWrites.message && <div className="toast show application-save-notice" role="status">
       <span>지원 기록 · {folio.applicationWrites.message}</span>
       <button type="button" onClick={folio.applicationWrites.clearCheck}>닫기</button>

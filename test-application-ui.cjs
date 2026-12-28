@@ -483,6 +483,7 @@ test('서류 날짜 맞추기는 키보드로 미리 보고 취소할 수 있고
     await page.keyboard.press('Space');
     assert.match(await hint.innerText(), /2099-03-01/);
     await button().press('Space');
+    page.once('dialog', dialog => dialog.accept());
     await page.keyboard.press('Escape');
     await edit.click();
     assert.match(await hint.innerText(), /2099-03-01/);
@@ -998,6 +999,7 @@ test('저장 응답과 첫 목록 조회가 끊기면 쓰지 않고 재조회한
     await form().getByRole('status').filter({hasText:'최신 목록에서'}).waitFor();
     assert.deepEqual(requests, ['PATCH','목록','목록']);
     assert.equal(await form().locator('[name=memo]').inputValue(), '받은 글');
+    assert.equal(await leaveBlocked(), false);
   } finally { page.off('request', track); }
 });
 
@@ -1300,6 +1302,9 @@ test('면접 단계에서 회사·직무를 가져오고, 긴 메모를 휴대�
   await dialog.locator('[name=memo]').fill('면접 복기');
   await dialog.getByRole('button',{name:'저장',exact:true}).click();
   await dialog.waitFor({state:'detached'});
+  await page.goto(origin + '/?view=applications');
+  assert.match(await card(company).locator('.app-card-next').innerText(), /09:00/);
+  assert.equal((await applicationFor(company)).item.processSteps[0].date,'');
   const saved = (await api('bootstrap')).interviews.filter(item => item.company === company);
   assert.deepEqual(saved.map(item => [item.date,item.memo]), [[ymd + 'T09:00', '면접 복기']]);
 });
@@ -1535,4 +1540,249 @@ test('오늘 일정 · 마감이 많아도 중복 없이 표시하고 같은 회
   await form().getByRole('textbox', {name:'서류 마감 할 일'}).nth(1).waitFor();
   assert.equal(await form().getByRole('textbox', {name:'서류 마감 할 일'}).nth(1).inputValue(), '경험 정리');
   await form().getByRole('button',{name:'취소',exact:true}).click();
+});
+
+const guideJob = {id:'guide', company:'가상별빛연구소', role:'제품 개발', skills:[]};
+const guideInterview = {id:'meeting', company:guideJob.company, role:guideJob.role, date:plannerDate(2)+'T14:30', type:'직무 인터뷰'};
+const guideApp = {id:'sample', jobId:guideJob.id, status:'전형 진행', processSteps:[
+  {id:'round',name:'1차 면접',status:'예정',date:'',dateTbd:true}
+]};
+async function guidePage(view, extra = {}) {
+  const data = await api('bootstrap');
+  await page.setViewportSize({width:1180,height:840});
+  await page.route('**/api/v1/bootstrap', route => route.fulfill({json:{data:{
+    ...data, jobs:[guideJob], applications:[guideApp], interviews:[guideInterview],
+    archivedApplications:[], careerFacts:[], ...extra
+  }}}), {times:1});
+  await page.goto(origin+'/?view='+view);
+}
+
+function readCareer(workspace) {
+  const mcp = require('./lib/folio-mcp').createMcp({callApi:async () => ({status:200, body:workspace})});
+  const message = {jsonrpc:'2.0', id:1, method:'tools/call', params:{name:'folio_get_career'}};
+  return mcp.handle([Buffer.from(JSON.stringify(message))], {}, {}, (_,code,body) => body.result.structuredContent);
+}
+
+test('안내서 1 · 검토함에서 확인한 프로젝트를 AI가 읽고 개인정보는 제외', async () => {
+  await api('career-facts',{category:'project',title:'가상 프로젝트',status:'review'});
+  await api('career-facts',{category:'project',title:'비공개 기록',status:'review',sensitive:true});
+  await page.goto(origin+'/?view=career');
+  await page.locator('.review-drawer-head button').click();
+  const proposal = title => page.locator('.fact-card').filter({hasText:title});
+  page.once('dialog', dialog => dialog.accept('프로젝트'));
+  await proposal('가상 프로젝트').getByText('내용 확인 완료').click();
+  await proposal('가상 프로젝트').locator('.fact-status.excluded').waitFor();
+  let workspace = await api('bootstrap');
+  assert.equal((await readCareer(workspace)).verifiedFacts.filter(f => f.title === '가상 프로젝트').length,1);
+  await proposal('비공개 기록').getByText('내용 확인 완료').click();
+  await proposal('비공개 기록').locator('.fact-status.verified').waitFor();
+  workspace = await api('bootstrap');
+  assert.equal((await readCareer(workspace)).verifiedFacts.some(f => f.title === '비공개 기록'),false);
+  assert.equal(workspace.profile.projects.some(p => p.name === '비공개 기록'),false);
+  assert.ok(workspace.careerFacts.some(f => f.title === '비공개 기록' && f.sensitive));
+});
+
+test('안내서 2 · 지원서 변경을 취소하거나 버리기, 화면 이동과 새로고침', async () => {
+  await guidePage('home');
+  await page.locator('.nav').getByRole('button',{name:'지원 관리',exact:true}).click();
+  await page.getByRole('button',{name:'지원 추가',exact:true}).click();
+  const name = form().locator('[name=company]');
+  await name.fill('가상 초안');
+  const messages = [];
+  const cancel = async dialog => { messages.push(dialog.type()); await dialog.dismiss(); };
+  page.on('dialog', cancel);
+  try {
+    for (const leave of [
+      () => page.locator('.modal-close').click(),
+      () => form().getByRole('button',{name:'취소',exact:true}).click(),
+      () => page.locator('.modal-backdrop').dispatchEvent('mousedown'),
+      () => page.keyboard.press('Escape'),
+      () => page.locator('.nav').getByRole('button',{name:'홈',exact:true}).evaluate(el => el.click()),
+      async () => {
+        const dialog = page.waitForEvent('dialog');
+        await page.evaluate(() => history.back());
+        await dialog;
+        await page.waitForURL('**/*view=applications*');
+      }
+    ]) {
+      await leave();
+      assert.equal(messages.pop(),'confirm');
+      assert.equal(await name.inputValue(),'가상 초안');
+      assert.equal(new URL(page.url()).searchParams.get('view'),'applications');
+    }
+    await Promise.all([page.waitForEvent('dialog'), page.evaluate(() => location.reload())]);
+    assert.equal(messages.pop(),'beforeunload');
+    await name.fill('');
+    await page.keyboard.press('Escape');
+    await form().waitFor({state:'detached'});
+    assert.deepEqual(messages,[]);
+  } finally { page.off('dialog', cancel); }
+  await card(guideJob.company).getByLabel('지원 수정').click();
+  await form().locator('[name=considering]').check();
+  page.once('dialog', d => d.accept());
+  await page.keyboard.press('Escape');
+  await form().waitFor({state:'detached'});
+});
+
+test('안내서 2 · 초안 원복과 전형 변경 구분', async () => {
+  await guidePage('applications&edit=sample&section=memo');
+  const memo = form().locator('[name=memo]');
+  await memo.fill('아직 저장하지 않은 지원 동기');
+  assert.equal(await leaveBlocked(),true);
+  await memo.fill('');
+  assert.equal(await leaveBlocked(),false);
+  await form().locator('summary').filter({hasText:'상세 전형'}).click();
+  await form().locator('.pstep-name').fill('2차 면접');
+  assert.equal(await leaveBlocked(),true);
+  await form().locator('.pstep-name').fill('1차 면접');
+  assert.equal(await leaveBlocked(),false);
+  await page.keyboard.press('Escape');
+  await form().waitFor({state:'detached'});
+});
+
+test('안내서 3 · 지원 카드에 면접 일시 표시', async () => {
+  await guidePage('applications', {interviews:[{...guideInterview,role:'디자인',date:plannerDate(1)+'T09:00'},guideInterview]});
+  const cell = card(guideJob.company).locator('.app-card-next');
+  await cell.waitFor();
+  assert.match(await cell.innerText(), /14:30/);
+});
+
+test('안내서 3 · 같은 면접은 홈에 한 번, 다른 시간과 직무는 유지', async () => {
+  const step = {...guideApp.processSteps[0], date:guideInterview.date, dateTbd:false};
+  await openPlanner([guideJob],[{...guideApp,processSteps:[step]}],[guideInterview,
+    {...guideInterview,id:'later',date:plannerDate(2)+'T17:00'},
+    {...guideInterview,id:'other',role:'기획'}]);
+  await page.locator('.today-week button').nth(2).click();
+  assert.equal(await page.locator('.today-row').count(),3);
+});
+
+test('안내서 4 · 내보내기 형식과 필터에 따라 이력과 검토함을 함께 집계', async () => {
+  const profile = {activities:[{name:'가상 멘토링',verified:true}]};
+  const review = {id:'proposal',status:'review',category:'project',title:'가상 과제',skills:[],sourceIds:[]};
+  await guidePage('career',{profile,careerFacts:[review,{...review,id:'private',sensitive:true,title:'비공개'}]});
+  await page.getByRole('button',{name:/AI용 내보내기/}).click();
+  const count = page.locator('.export-summary strong');
+  assert.match(await page.locator('.export-preview pre').textContent(),/가상 멘토링/);
+  assert.equal(await count.textContent(),'1개');
+  assert.equal(await page.locator('.vault-warning').count(),0);
+  await page.locator('.export-settings input').first().check();
+  assert.equal(await count.textContent(),'2개');
+  await page.getByRole('button',{name:'JSON',exact:true}).click();
+  await page.locator('.export-settings input').last().check();
+  const {profile:output,facts} = JSON.parse(await page.locator('.export-preview pre').textContent());
+  assert.equal(await count.textContent(),(output.activities.length+facts.length)+'개');
+});
+
+test('안내서 5 · 달력 일정 제목의 가로 공간 유지', async () => {
+  await guidePage('calendar');
+  const title = page.locator('.calendar-list-panel .agenda-row strong').first();
+  await title.waitFor();
+  for (const width of [1024,1100,1152,1180,1181,1200,1280]) {
+    await page.setViewportSize({width,height:840});
+    const size = await title.evaluate(el => el.clientWidth);
+    assert.ok(size >= 125, width+'px: '+size+'px');
+  }
+});
+
+test('안내서 6 · 내보내기 응답 파일 이름은 한국 날짜', async () => {
+  const response = await page.request.get(origin+'/api/v1/account/export');
+  const date = new Date(response.headers().date);
+  const day = new Date(date.getTime()+9*3600000).toISOString().slice(0,10);
+  assert.equal(response.headers()['content-disposition'],'attachment; filename="folio-export-'+day+'.json"');
+});
+
+for (const failure of ['연결 끊김', '503']) {
+  test('저장 실패 후 닫기 · ' + failure + ' 뒤 초안을 유지하고 재저장하면 경고 해제', async () => {
+    const company = '가상 재저장 ' + failure;
+    const {row, path} = await openProgressCard(company);
+    const memo = '저장하지 못한 지원 동기';
+    await editMemo(row, memo);
+    await page.route(url => url.pathname === path, route => failure === '503'
+      ? route.fulfill({status:503, json:{message:'잠시 후 다시 시도하세요.'}})
+      : route.abort('internetdisconnected'), {times:1});
+    await form().getByRole('button', {name:'저장',exact:true}).click();
+    await form().getByRole('status').filter({hasText:'확인하지 못했습니다'}).waitFor();
+    assert.equal((await applicationFor(company)).item.memo, '');
+    const dialogs = [];
+    const cancel = dialog => { dialogs.push(dialog.type()); return dialog.dismiss(); };
+    page.on('dialog', cancel);
+    try {
+      await page.keyboard.press('Escape');
+      assert.deepEqual(dialogs, ['confirm']);
+      assert.equal(await form().locator('[name=memo]').inputValue(), memo);
+      assert.equal(await leaveBlocked(), true);
+      await save();
+      assert.equal((await applicationFor(company)).item.memo, memo);
+      assert.equal(await leaveBlocked(), false);
+      await row.getByLabel('지원 수정').click();
+      await page.keyboard.press('Escape');
+      await form().waitFor({state:'detached'});
+      assert.deepEqual(dialogs, ['confirm']);
+    } finally { page.off('dialog', cancel); }
+  });
+}
+
+test('옛 민감 이력 · 검토함에서 다시 확인하거나 검토해도 AI에 사본을 노출하지 않음', async () => {
+  const title = '가상 비공개 연구';
+  const project = {name:title, description:'사본에만 있는 내용', verified:true};
+  const before = await api('bootstrap');
+  await page.request.put(origin+'/api/v1/profile', {
+    data:{projects:[...before.profile.projects,project]}, failOnStatusCode:true
+  });
+  await api('career-facts', {category:'project',title,sensitive:true,status:'excluded'});
+  await page.goto(origin+'/?view=career');
+  await page.locator('.review-drawer-head button').click();
+  const record = page.locator('.fact-card').filter({hasText:title});
+  const visible = [];
+  for (const [status,button] of [['excluded',''],['verified','내용 확인 완료'],['review','다시 검토']]) {
+    if (button) await record.getByText(button,{exact:true}).click();
+    await record.locator('.fact-status.'+status).waitFor();
+    const data = await api('bootstrap');
+    assert.ok(data.careerFacts.some(f => f.title === title && f.sensitive && f.status === status));
+    assert.deepEqual(data.profile.projects.at(-1), project);
+    const facts = (await readCareer(data)).verifiedFacts;
+    if (facts.some(f => f.title === title || f.description === project.description)) visible.push(status);
+  }
+  assert.deepEqual(visible, []);
+});
+
+test('면접 구분 · 같은 시각의 임원·실무 면접과 날짜만 같은 서로 다른 면접', async () => {
+  const day = plannerDate(2);
+  const steps = [
+    {...guideApp.processSteps[0], name:'임원 면접',date:guideInterview.date,dateTbd:false},
+    {id:'day', name:'1차 면접',status:'예정',date:day,timeTbd:true}
+  ];
+  await openPlanner([guideJob],[{...guideApp,processSteps:steps}],[
+    {...guideInterview,type:'실무 면접'}, {...guideInterview,id:'day',type:'기술 면접',date:day}
+  ]);
+  await page.locator('.today-week button').nth(2).click();
+  assert.equal(await page.locator('.today-row').count(),4);
+});
+
+test('저장 실패 후 닫기 · 다른 지원의 별표 저장이 끊겨도 새 지원서 보호', async () => {
+  const {row,path} = await openProgressCard('가상 별표');
+  const release = Promise.withResolvers();
+  await page.route(url => url.pathname === path, async route => {
+    await release.promise;
+    await route.abort('connectionreset');
+  }, {times:1});
+  try {
+    await row.locator('.pin').click();
+    await page.getByRole('button',{name:'지원 추가',exact:true}).click();
+    await form().locator('[name=company]').fill('가상 작성 중');
+  } finally { release.resolve(); }
+  await page.locator('.sync-state').filter({hasText:'저장 여부 확인 필요'}).waitFor({state:'attached'});
+  assert.equal(await leaveBlocked(),true);
+  page.once('dialog', dialog => dialog.accept());
+  await page.keyboard.press('Escape');
+  await form().waitFor({state:'detached'});
+});
+
+test('면접 구분 · 임원 면접 날짜를 실무 면접으로 채우지 않음', async () => {
+  const step = {...guideApp.processSteps[0],name:'임원 면접'};
+  await guidePage('applications', {
+    applications:[{...guideApp,processSteps:[step]}],
+    interviews:[{...guideInterview,type:'실무 면접'}]
+  });
+  assert.match(await card(guideJob.company).locator('.app-card-next').innerText(), /날짜 미정/);
 });
