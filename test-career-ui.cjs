@@ -593,3 +593,132 @@ test('두 창에서 검토와 가져오기가 겹쳐도 저장', {timeout:45000}
     verifyCollision(label,(await s.call()).book);
   });
 });
+
+async function bulkPage(t,workspace) {
+  const s=await start(48055,{workspace});
+  t.after(async()=>{await s.stop();fs.rmSync(s.dir,{recursive:true,force:true})});
+  const browser=await chromium.launch({headless:true,args:['--mute-audio']});
+  t.after(()=>browser.close());
+  const p=await browser.newPage({viewport:{width:1440,height:960},serviceWorkers:'block'});
+  p.setDefaultTimeout(4500);
+  await p.context().addCookies([{name:'folio_session',value:'first',url:s.origin}]);
+  await p.route('**/*',r=>new URL(r.request().url()).origin===s.origin?r.continue():r.abort());
+  await p.routeWebSocket('**/*',r=>r.close());
+  const open=async()=>{await p.goto(s.origin+'/?view=career');await saved(p)};
+  const dialog=p.getByRole('dialog');
+  const review=button(p,'내용 보고 한 번에 확인');
+  const save=dialog.getByRole('button',{name:/칸 확인하고 저장/});
+  const records=async()=>(await s.bot({format:'fields'})).records;
+  return {...s,p,open,dialog,review,save,records};
+}
+
+test('묶음 확인 · 7건 확인 후 남은 30건, 선택 해제와 실패 후 재시도, 봇 응답',async t=>{
+  const workspace=require('./test-career-fixture.cjs').data();
+  const list=(n,make)=>Array.from({length:n},(_,i)=>make(i+1));
+  workspace.stories=[];
+  workspace.careerFacts=list(6,i=>({id:'old'+i,title:'이전 활동 '+i,status:'verified',category:'activity',period:'2080-01 ~ 2080-12'}));
+  Object.assign(workspace.profile,{
+    experiences:[],activities:[],
+    educations:list(2,i=>({school:'가상누리대학교 '+i,major:['정보디자인','도시계획'][i-1],degree:'학사',startDate:'2081-03',endDate:'2085-02'})),
+    projects:list(10,i=>({name:'산책길 지도 '+i,role:'기획',description:'보행자와 함께 길을 점검했어요.'})),
+    awards:list(9,i=>({name:'지도 공모전 '+i,issuer:'가상재단'})),
+    certifications:list(5,i=>({name:'길찾기 자격 '+i,credentialId:'번호-비공개'})),
+    languages:list(4,i=>({name:'별어 '+i,score:'900'}))
+  });
+  const {p,call,open,dialog,review,save,records}=await bulkPage(t,workspace);
+  const {owner,revision,book}=await call();
+  const basic=book.entries.find(r=>r.kind==='basic');
+  basic.checked=['name','skills'];
+  const old=workspace.careerFacts.map(f=>({id:'fact-'+f.id,kind:'activity',factId:f.id,
+    values:{name:f.title,start:'2080-02',end:'2080-11',evidence:f.period},checked:['name','start','end']}));
+  book.entries.push(...old);
+  await call('career-book',{owner,revision,book});
+  await open();
+  assert.equal((await records()).length,7);
+  assert.ok(await review.isVisible());
+  await review.click();
+  const boxes=dialog.getByRole('checkbox');
+  assert.equal(await boxes.count(),30);
+  const text=await dialog.innerText();
+  for(const v of ['학력','프로젝트','수상','자격증·어학','가상누리대학교 1','2085-02','보행자와 함께 길을 점검했어요.','제외'])assert.ok(text.includes(v),v);
+  assert.doesNotMatch(text,/example.org|010-0000|별시|가상군|2090-02-02|번호-비공개|이전 활동/);
+  assert.ok((await save.boundingBox()).y>p.viewportSize().height);
+  for(const width of [1440,390]){
+    await p.setViewportSize({width,height:width===390?844:960});
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await shot(p,'bulk-'+width+'.jpg');
+  }
+  await dialog.getByRole('checkbox',{name:/산책길 지도 3$/}).uncheck();
+  await p.route('**/api/v1/career-book',r=>r.fulfill({status:503,json:{message:'저장 실패'}}),{times:1});
+  await save.click();await p.locator('.ci-problem').waitFor();
+  assert.equal((await records()).length,7);
+  await press(p,'다시 저장');await saved(p);
+  const partial=await records();
+  assert.equal(partial.length,36);
+  assert.equal(partial.filter(r=>r.kind==='school').length,2);
+  assert.equal(partial.filter(r=>r.kind==='project').length,9);
+  assert.ok(!partial.some(r=>r.fields.name==='산책길 지도 3'));
+  await p.reload();await saved(p);
+  await p.locator('#ci-project .ci-group-label').click();
+  assert.match(await p.locator('#ci-project .ci-record').nth(2).locator('.ci-flag').innerText(),/확인 필요/);
+  await review.click();
+  assert.equal(await boxes.count(),1);
+  assert.match(await dialog.innerText(),/산책길 지도 3/);
+  await save.click();await saved(p);
+  assert.equal(await review.count(),0);
+  const final=await records();
+  assert.equal(final.length,37);
+  assert.equal(final.filter(r=>r.kind==='project').length,10);
+  assert.doesNotMatch(JSON.stringify(final),/example.org|010-0000|별시|가상군|2090-02-02|번호-비공개/);
+  const result=(await call()).book.entries;
+  assert.deepEqual(result.filter(r=>r.factId),old);
+  assert.deepEqual(result.find(r=>r.kind==='basic').checked,basic.checked);
+  assert.ok(!result.some(r=>r.checked.includes('credential')));
+});
+
+test('묶음 확인 · 다른 창이 먼저 바꾼 기록은 이전 내용으로 확인하지 않음',async t=>{
+  const workspace=require('./test-career-fixture.cjs').data();
+  workspace.profile={projects:[{name:'처음 지도',description:'초안'}]};
+  workspace.stories=[];
+  const {p,call,open,dialog,review,save,records}=await bulkPage(t,workspace);
+  await open();await review.click();
+  assert.match(await dialog.innerText(),/처음 지도/);
+  const {owner,revision,book}=await call();
+  book.entries[0].values.name='최신 지도';
+  await call('career-book',{owner,revision,book});
+  const response=p.waitForResponse(r=>r.url().endsWith('/career-book')&&r.request().method()==='PUT');
+  await save.click();
+  assert.equal((await response).status(),409);
+  await p.locator('.ci-problem summary').waitFor();
+  assert.equal((await call()).book.entries[0].values.name,'최신 지도');
+  assert.deepEqual(await records(),[]);
+  p.once('dialog',d=>d.accept());
+  await press(p,'초안 버리고 최신 기록 열기');await saved(p);
+  await review.click();assert.match(await dialog.innerText(),/최신 지도/);
+});
+
+test('묶음 확인 · 명확한 새 기간만 분리하고 이미 연결된 기록은 한 번만 갱신',async t=>{
+  const workspace=require('./test-career-fixture.cjs').data();
+  workspace.profile={};workspace.stories=[];
+  workspace.careerFacts=['2080.3 ~ 2081.04','2080-02-29 – 2080-10-02','2080-03 ~ 현재',
+    '2080-10 ~ 2080-02','2081-02-29 ~ 2081-03','작년 가을','2080-02 ~ 2081-04','2080-01 ~ 2081-01']
+    .map((period,i)=>({id:'item'+i,title:'기간 예시 '+i,category:i===6?'certification':'project',status:'verified',period}));
+  const {call,open,dialog,review,save,p}=await bulkPage(t,workspace);
+  const {owner,revision,book}=await call();
+  book.entries.push({id:'fact-item7',factId:'item7',kind:'project',values:{name:'기존 제목',role:'설계'},checked:['name']});
+  await call('career-book',{owner,revision,book});
+  await open();await review.click();
+  assert.match(await dialog.innerText(),/2080-03/);
+  assert.match(await dialog.innerText(),/설계/);
+  await save.click();await saved(p);
+  const entries=(await call()).book.entries;
+  const values=i=>entries.find(r=>r.factId==='item'+i).values;
+  assert.equal(entries.length,8);
+  assert.equal(values(0).start,'2080-03');assert.equal(values(0).end,'2081-04');
+  assert.equal(values(1).start,'2080-02-29');assert.equal(values(1).end,'2080-10-02');
+  assert.equal(values(2).end,'진행 중');
+  for(const i of [3,4,5,6,7])assert.ok(!values(i).start&&!values(i).end);
+  for(let i=0;i<7;i++)assert.ok(values(i).evidence.includes(workspace.careerFacts[i].period));
+  assert.deepEqual(values(7),{name:'기존 제목',role:'설계'});
+  assert.ok(entries.find(r=>r.factId==='item7').checked.includes('role'));
+});
