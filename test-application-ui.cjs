@@ -31,7 +31,7 @@ before(async () => {
   // A second synthetic session lets the deletion test switch accounts after opening the dialog.
   fs.writeFileSync(path.join(dir,'db.json'),JSON.stringify({
     users:{other:{id:'other',providerId:'fixture',name:'가상 사용자',email:'other@example.org',workspace:{
-      jobs:[{id:'prior',company:'가상서점',role:'운영'}],applications:[],
+      profile:{projects:[]},jobs:[{id:'prior',company:'가상서점',role:'운영'}],applications:[],
       docs:[{id:'old-doc',title:'과거 지원서',jobId:'prior',content:'보존할 글'}]
     }}},
     sessions:{other:{userId:'other',expiresAt:'2099-01-01'}}
@@ -641,19 +641,28 @@ test('마지막 단계 이름만 편집하면 이전 단계의 저장 상태와 
   assert.deepEqual(edited.processSteps[1],saved.processSteps[1]);
 });
 
+async function careerSaved(){
+  await page.locator('.ci-sync').filter({hasText:'서버와 동기화됨'}).waitFor();
+}
+async function openSources(){
+  const tools=page.locator('.ci-tool-toggle');
+  if(await tools.isVisible()&&await tools.getAttribute('aria-expanded')==='false')await tools.click();
+  await page.getByRole('button',{name:/이전 자료와 원문/}).click();
+}
 test('커리어 원본은 그대로 보관하고 직접 등록한 항목만 수정하고 확인', async () => {
   await page.goto(origin + '/?view=career');
-  await page.getByRole('button', { name: /자료 보관함/ }).click();
+  await careerSaved();
+  await openSources();
   const pdf = Buffer.from('%PDF-1.4\nSample\n%%EOF');
   await page.locator('.source-actions input[type=file]').setInputFiles({
     name:'한도 확인.pdf',mimeType:'application/pdf',buffer:Buffer.concat([pdf,Buffer.alloc(1000)])
   });
-  await page.getByRole('alert').filter({hasText:/첨부.*용량/}).waitFor();
+  await page.getByRole('dialog').getByRole('alert').filter({hasText:/첨부.*용량/}).waitFor();
   assert.equal((await api('bootstrap')).careerSources.length,0);
   await page.locator('.source-actions input[type=file]').setInputFiles({
     name: '모의 이력서.pdf', mimeType: 'application/pdf', buffer: pdf
   });
-  await page.getByText('모의 이력서.pdf', { exact: true }).waitFor();
+  await page.locator('.ci-document').getByText('모의 이력서.pdf', { exact: true }).waitFor();
   await page.getByRole('button', { name: '텍스트 붙여넣기' }).click();
   const dialog = page.getByRole('dialog');
   const original = '포트폴리오\n검색 화면의 응답 시간을 측정했습니다.';
@@ -669,10 +678,11 @@ test('커리어 원본은 그대로 보관하고 직접 등록한 항목만 수�
   assert.equal((await text.inputValue()).length, 150_001);
   await text.fill(original);
   await dialog.getByRole('button', { name: '원본 저장' }).click();
-  await dialog.waitFor({ state: 'detached' });
+  await dialog.getByText('작업 기록',{exact:true}).waitFor();
   await page.reload();
-  await page.getByRole('button', { name: /자료 보관함/ }).click();
-  await page.locator('.source-card').filter({ hasText: '작업 기록' }).getByText('열기').click();
+  await careerSaved();
+  await openSources();
+  await page.locator('.ci-document').filter({ hasText: '작업 기록' }).getByText('열기').click();
   assert.equal(await dialog.getByLabel('원문').inputValue(), original);
   await dialog.getByRole('button', { name: '닫기' }).click();
   const data = await api('bootstrap');
@@ -681,20 +691,25 @@ test('커리어 원본은 그대로 보관하고 직접 등록한 항목만 수�
   const file = data.careerSources.find(source => source.attachmentId);
   assert.deepEqual(await (await page.request.get(origin + '/api/v1/files/' + file.attachmentId)).body(), pdf);
 
-  await page.locator('.vault-overview').getByText('내 커리어').click();
-  await page.getByRole('button', { name: /가져온 정보 검토함/ }).click();
-  await page.getByRole('button', { name: '정보 직접 추가' }).click();
-  await dialog.locator('[name=title]').fill('검색 화면');
+
+  await page.getByRole('dialog').getByLabel('닫기').click();
+  await page.getByRole('button',{name:'경력·교육 추가'}).click();
+  await dialog.getByLabel('직무',{exact:true}).fill('검색 화면');
+  await dialog.getByText('근거 자료 연결',{exact:false}).click();
   await dialog.getByLabel('작업 기록').check();
-  await dialog.getByRole('button', { name: '저장' }).click();
-  await page.locator('.fact-card').getByText('수정').click();
-  await dialog.locator('[name=title]').fill('검색 화면 개선');
-  await dialog.locator('[name=status]').selectOption('verified');
-  await dialog.getByRole('button', { name: '저장' }).click();
-  await page.locator('.fact-card').getByText('확인 완료', { exact: true }).waitFor();
-  const saved = await api('bootstrap');
-  assert.deepEqual(saved.careerFacts.map(f => [f.title, f.status, f.sourceIds]),
-    [['검색 화면 개선', 'verified', [data.careerSources.find(source => source.rawText).id]]]);
+  await dialog.getByRole('button',{name:'저장',exact:true}).click();
+  await careerSaved();
+  await page.getByLabel('검색 화면 수정').click();
+  await dialog.getByLabel('직무',{exact:true}).fill('검색 화면 개선');
+  await dialog.getByLabel('직무 확인함').check();
+  await dialog.getByRole('button',{name:'저장',exact:true}).click();
+  await careerSaved();
+  const saved=await api('bootstrap');
+  const row=saved.careerBook.entries.find(e=>e.values.name==='검색 화면 개선');
+  assert.deepEqual(row.checked,['name']);
+  assert.deepEqual(row.sourceIds,[data.careerSources.find(s=>s.rawText).id]);
+  assert.deepEqual(saved.careerFacts,[]);
+  assert.equal((await readCareer(saved)).verifiedFacts.find(f=>f.id===row.id).title,'검색 화면 개선');
 });
 
 test('지원 추가를 두 번 눌러도 서류 결과와 단계를 한 번에 저장하고, 단계는 한 칸만 진행', async () => {
@@ -1575,19 +1590,23 @@ test('안내서 1 · 검토함에서 확인한 프로젝트를 AI가 읽고 개�
   await api('career-facts',{category:'project',title:'가상 프로젝트',status:'review'});
   await api('career-facts',{category:'project',title:'비공개 기록',status:'review',sensitive:true});
   await page.goto(origin+'/?view=career');
-  await page.locator('.review-drawer-head button').click();
-  const proposal = title => page.locator('.fact-card').filter({hasText:title});
-  page.once('dialog', dialog => dialog.accept('프로젝트'));
-  await proposal('가상 프로젝트').getByText('내용 확인 완료').click();
-  await proposal('가상 프로젝트').locator('.fact-status.excluded').waitFor();
-  let workspace = await api('bootstrap');
-  assert.equal((await readCareer(workspace)).verifiedFacts.filter(f => f.title === '가상 프로젝트').length,1);
-  await proposal('비공개 기록').getByText('내용 확인 완료').click();
-  await proposal('비공개 기록').locator('.fact-status.verified').waitFor();
-  workspace = await api('bootstrap');
-  assert.equal((await readCareer(workspace)).verifiedFacts.some(f => f.title === '비공개 기록'),false);
-  assert.equal(workspace.profile.projects.some(p => p.name === '비공개 기록'),false);
-  assert.ok(workspace.careerFacts.some(f => f.title === '비공개 기록' && f.sensitive));
+  await page.locator('.ci-review summary').click();
+  const proposal=title=>page.locator('.ci-review .ci-document').filter({hasText:title});
+  await proposal('가상 프로젝트').getByText('종류와 내용 확인').click();
+  const form=page.getByRole('dialog');
+  assert.equal(await form.getByRole('combobox',{name:'종류'}).inputValue(),'project');
+  await form.getByLabel('프로젝트명 확인함').check();
+  await form.getByRole('button',{name:'저장',exact:true}).click();
+  await careerSaved();
+  assert.equal(await proposal('가상 프로젝트').count(),0);
+  assert.match(await proposal('비공개 기록').innerText(),/나만 보기/);
+  assert.deepEqual(await proposal('비공개 기록').getByRole('button').allTextContents(),['안 쓸래요']);
+  const workspace=await api('bootstrap');
+  const visible=(await readCareer(workspace)).verifiedFacts;
+  assert.equal(visible.filter(f=>f.title==='가상 프로젝트').length,1);
+  assert.equal(visible.some(f=>f.title==='비공개 기록'),false);
+  assert.equal(workspace.profile.projects.some(p=>p.name==='비공개 기록'),false);
+  assert.ok(workspace.careerFacts.some(f=>f.title==='비공개 기록'&&f.sensitive));
 });
 
 test('안내서 2 · 지원서 변경을 취소하거나 버리기, 화면 이동과 새로고침', async () => {
@@ -1664,21 +1683,27 @@ test('안내서 3 · 같은 면접은 홈에 한 번, 다른 시간과 직무는
   assert.equal(await page.locator('.today-row').count(),3);
 });
 
-test('안내서 4 · 내보내기 형식과 필터에 따라 이력과 검토함을 함께 집계', async () => {
-  const profile = {activities:[{name:'가상 멘토링',verified:true}]};
-  const review = {id:'proposal',status:'review',category:'project',title:'가상 과제',skills:[],sourceIds:[]};
-  await guidePage('career',{profile,careerFacts:[review,{...review,id:'private',sensitive:true,title:'비공개'}]});
-  await page.getByRole('button',{name:/AI용 내보내기/}).click();
-  const count = page.locator('.export-summary strong');
-  assert.match(await page.locator('.export-preview pre').textContent(),/가상 멘토링/);
-  assert.equal(await count.textContent(),'1개');
-  assert.equal(await page.locator('.vault-warning').count(),0);
-  await page.locator('.export-settings input').first().check();
-  assert.equal(await count.textContent(),'2개');
-  await page.getByRole('button',{name:'JSON',exact:true}).click();
-  await page.locator('.export-settings input').last().check();
-  const {profile:output,facts} = JSON.parse(await page.locator('.export-preview pre').textContent());
-  assert.equal(await count.textContent(),(output.activities.length+facts.length)+'개');
+test('안내서 4 · 봇 미리보기와 JSON은 확인한 이력만 집계, 검토 중과 개인정보 제외', async () => {
+  const before=await api('career-book');
+  const row={id:'activity',kind:'activity',checked:['name'],values:{name:'가상 멘토링',org:'미확인 기관'}};
+  const review={id:'proposal',status:'review',category:'project',title:'가상 과제',skills:[],sourceIds:[]};
+  await page.route('**/api/v1/career-book',route=>route.fulfill({json:{data:{...before,
+    book:{...before.book,entries:[row],plans:[],none:[]},facts:[review,{...review,id:'private',sensitive:true,title:'비공개'}]}}}),{times:1});
+  await guidePage('career');
+  await page.getByRole('button',{name:'봇에게 보일 정보'}).click();
+  const modal=page.getByRole('dialog');
+  assert.match(await modal.innerText(),/확인한 기록 1건/);
+  assert.match(await modal.innerText(),/가상 멘토링/);
+  assert.equal(await modal.getByText('검토 중인 정보 포함').count(),0);
+  await modal.getByText('봇이 읽는 형식 보기').click();
+  for(const toggle of ['연락처 · 전화와 이메일','봇이 허용된 칸도 요청할 때의 미리보기']){
+    await modal.getByLabel(toggle).check();
+    const payload=JSON.parse(await modal.locator('pre').textContent());
+    assert.equal(payload.records.length,1);
+    assert.deepEqual(payload.records[0].fields,{name:'가상 멘토링'});
+    assert.doesNotMatch(JSON.stringify(payload),/비공개|가상 과제|미확인 기관/);
+  }
+  await modal.getByLabel('닫기').click();
 });
 
 test('안내서 5 · 달력 일정 제목의 가로 공간 유지', async () => {
@@ -1730,28 +1755,38 @@ for (const failure of ['연결 끊김', '503']) {
   });
 }
 
-test('옛 민감 이력 · 검토함에서 다시 확인하거나 검토해도 AI에 사본을 노출하지 않음', async () => {
+test('옛 민감 이력 · 검토함에서 다시 확인하거나 검토해도 AI에 사본을 노출하지 않음', async t => {
+  // Old editing endpoints are available only before the first career-book save.
+  const context=page.context(),session=(await context.cookies(origin)).find(c=>c.name==='folio_session');
+  await context.addCookies([{...session,value:'other'}]);
+  t.after(()=>context.addCookies([session]));
   const title = '가상 비공개 연구';
   const project = {name:title, description:'사본에만 있는 내용', verified:true};
   const before = await api('bootstrap');
   await page.request.put(origin+'/api/v1/profile', {
     data:{projects:[...before.profile.projects,project]}, failOnStatusCode:true
   });
-  await api('career-facts', {category:'project',title,sensitive:true,status:'excluded'});
-  await page.goto(origin+'/?view=career');
-  await page.locator('.review-drawer-head button').click();
-  const record = page.locator('.fact-card').filter({hasText:title});
-  const visible = [];
-  for (const [status,button] of [['excluded',''],['verified','내용 확인 완료'],['review','다시 검토']]) {
-    if (button) await record.getByText(button,{exact:true}).click();
-    await record.locator('.fact-status.'+status).waitFor();
-    const data = await api('bootstrap');
-    assert.ok(data.careerFacts.some(f => f.title === title && f.sensitive && f.status === status));
-    assert.deepEqual(data.profile.projects.at(-1), project);
-    const facts = (await readCareer(data)).verifiedFacts;
-    if (facts.some(f => f.title === title || f.description === project.description)) visible.push(status);
+  const fact=await api('career-facts',{category:'project',title,sensitive:true,status:'excluded'});
+  const visible=[];
+  for(const status of ['excluded','verified','review']){
+    if(status!=='excluded')await page.request.patch(origin+'/api/v1/career-facts/'+fact.id,{data:{status},failOnStatusCode:true});
+    await page.goto(origin+'/?view=career');
+    await careerSaved();
+    await openSources();
+    const sources=page.getByRole('dialog');
+    await sources.getByText('이전 검토함 원문',{exact:false}).click();
+    assert.match(await sources.innerText(),new RegExp(title));
+    await sources.getByLabel('닫기').click();
+    const data=await api('bootstrap');
+    assert.ok(data.careerFacts.some(f=>f.title===title&&f.sensitive&&f.status===status));
+    assert.deepEqual(data.profile.projects.at(-1),project);
+    // The legacy projection must also filter the copy on installations with no new book yet.
+    for(const source of [data,{...data,careerBook:require('./lib/career').migrate(data)}]){
+      const facts=(await readCareer(source)).verifiedFacts;
+      if(facts.some(f=>f.title===title||f.description===project.description))visible.push(status);
+    }
   }
-  assert.deepEqual(visible, []);
+  assert.deepEqual(visible,[]);
 });
 
 test('면접 구분 · 같은 시각의 임원·실무 면접과 날짜만 같은 서로 다른 면접', async () => {

@@ -1,251 +1,386 @@
-import { dateText } from '../utils';
-import { useMemo, useState, type FormEvent } from 'react';
-import { api } from '../api';
-import { Modal } from '../components/Modal';
-import { ResumeDetailModal, type SectionKey } from '../components/ResumeDetailModal';
-import type { Mutation } from '../hooks/useFolio';
-import type { Attachment, CareerFact, CareerFactCategory, CareerFactStatus, CareerSource, Profile, Workspace } from '../types';
+import { useEffect, useRef, useState } from 'react'
+import type { Workspace, CareerFact } from '../types'
+import type { Mutation } from '../hooks/useFolio'
+import { useCareer, type LeaveGuard } from '../career/useCareer'
+import { Sources } from '../career/Sources'
+import { Icon, type IconName } from '../components/Icon'
+import { Modal } from '../components/Modal'
+import { Bot, Companies, Editor, Confirm, Comparison, reviewFields, proposal, duplicate } from '../career/Dialogs'
+import { dateText, fields, fmtLabels, groupOf, groups, emptyFields, recommend, lengthOf, ordered, chosen, sensitiveTitles, type Plan, titles, type Entry, type Format, type Group, type Kind, type Saved } from '../career/model'
+import '../career/career.css'
 
-type VaultTab = 'sources' | 'facts' | 'export';
-
-const categories: Array<{ value: CareerFactCategory; label: string }> = [
-  { value: 'profile', label: '기본 정보' }, { value: 'education', label: '학력' }, { value: 'experience', label: '경력' },
-  { value: 'project', label: '프로젝트' }, { value: 'skill', label: '기술' }, { value: 'certification', label: '자격증' },
-  { value: 'language', label: '어학' }, { value: 'activity', label: '수상·활동' }, { value: 'other', label: '기타' }
-];
-const categoryLabel = Object.fromEntries(categories.map((item) => [item.value, item.label])) as Record<CareerFactCategory, string>;
-const sourceTypeLabel = { resume: '이력서', portfolio: '포트폴리오', 'career-note': '경력 메모' } as const;
-
-function downloadText(filename: string, content: string, type: string) {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
+const icons:Record<Group,IconName>={basic:'user',school:'bookmark',work:'briefcase',project:'archive',activity:'calendar',award:'star',certificate:'link',essay:'message'}
+const hints:Record<Group,string>={
+ basic:'한글 성명, 영문 성명, 연락처',school:'학교, 전공, 학점',work:'회사, 직무, 교육 과정',
+ project:'프로젝트명, 역할, 사용 기술',activity:'단체, 활동 기간, 역할',award:'상 이름, 등급, 수상일',
+ certificate:'자격 번호, 취득일, 어학 점수',essay:'상황, 내가 한 일, 결과'
 }
-
-async function copyText(content: string) {
-  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(content);
-  const textarea = document.createElement('textarea');
-  textarea.value = content;
-  textarea.style.position = 'fixed';
-  textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
-  textarea.select();
-  document.execCommand('copy');
-  textarea.remove();
+function createEntry(kind:Kind):Entry {
+ return {kind,id:kind==='basic'?'profile':crypto.randomUUID(),values:{},checked:[]}
 }
-
-function createMarkdown(workspace: Workspace, includeSensitive: boolean, facts: CareerFact[]) {
-  const profile = workspace.profile;
-  const lines = ['# 나의 커리어 데이터', '', '> 이 문서는 Folio에서 검증한 정보를 LLM에 전달하기 위한 자료입니다.', '', '## 기본 정보', `- 이름: ${profile.name || '미입력'}`, `- 희망 직무: ${profile.role || '미입력'}`];
-  if (profile.target) lines.push(`- 한 줄 소개: ${profile.target}`);
-  if (profile.skills.length) lines.push(`- 핵심 기술: ${profile.skills.join(', ')}`);
-  if (includeSensitive) {
-    if (profile.email) lines.push(`- 이메일: ${profile.email}`);
-    if (profile.phone) lines.push(`- 연락처: ${profile.phone}`);
-    if (profile.location) lines.push(`- 거주 지역: ${profile.location}`);
-  }
-  if (profile.summary) lines.push('', '### 요약', profile.summary);
-  const structured = [
-    ['학력', profile.educations.map((item) => `- ${item.school}${item.major ? ` · ${item.major}` : ''}${item.degree ? ` · ${item.degree}` : ''} (${[item.startDate, item.endDate].map(dateText).filter(Boolean).join(' ~ ')})${item.description ? `\n  ${item.description}` : ''}`)],
-    ['경력', profile.experiences.map((item) => `- ${item.company}${item.position ? ` · ${item.position}` : ''} (${[item.startDate, item.endDate].map(dateText).filter(Boolean).join(' ~ ')})${item.description ? `\n  ${item.description}` : ''}${item.achievements ? `\n  성과: ${item.achievements}` : ''}`)],
-    ['프로젝트', profile.projects.map((item) => `- ${item.name}${item.role ? ` · ${item.role}` : ''} (${[item.startDate, item.endDate].map(dateText).filter(Boolean).join(' ~ ')})${item.description ? `\n  ${item.description}` : ''}${item.achievements ? `\n  성과: ${item.achievements}` : ''}`)],
-    ['자격증', profile.certifications.map((item) => `- ${item.name}${item.issuer ? ` · ${item.issuer}` : ''}${item.acquiredDate ? ` (${dateText(item.acquiredDate)})` : ''}`)],
-    ['어학', profile.languages.map((item) => `- ${item.name}${item.level ? ` · ${item.level}` : ''}${item.score ? ` · ${item.score}` : ''}`)],
-    ['수상', profile.awards.map((item) => `- ${item.name}${item.issuer ? ` · ${item.issuer}` : ''}${item.date ? ` (${dateText(item.date)})` : ''}${item.description ? `\n  ${item.description}` : ''}`)]
-    ,['활동·교육', profile.activities.map((item) => `- ${item.name}${item.organization ? ` · ${item.organization}` : ''} (${[item.startDate, item.endDate].map(dateText).filter(Boolean).join(' ~ ')})${item.description ? `\n  ${item.description}` : ''}`)]
-    ,['병역', profile.militaryServices.map((item) => `- ${[item.branch, item.rank, item.role].filter(Boolean).join(' · ')} (${[item.startDate, item.endDate].map(dateText).filter(Boolean).join(' ~ ')})${item.description ? `\n  ${item.description}` : ''}`)]
-  ] as const;
-  for (const [title, items] of structured) if (items.length) lines.push('', `## ${title}`, ...items);
-  for (const category of categories.filter((item) => item.value !== 'profile')) {
-    const items = facts.filter((fact) => fact.category === category.value);
-    if (!items.length) continue;
-    lines.push('', `## ${category.label}`);
-    for (const fact of items) {
-      lines.push('', `### ${fact.title}`);
-      if (fact.organization) lines.push(`- 소속·기관: ${fact.organization}`);
-      if (fact.period) lines.push(`- 기간: ${fact.period}`);
-      if (fact.description) lines.push(`- 내용: ${fact.description}`);
-      if (fact.achievements) lines.push(`- 성과: ${fact.achievements}`);
-      if (fact.skills.length) lines.push(`- 기술·역량: ${fact.skills.join(', ')}`);
-      const sources = fact.sourceIds.map((id) => workspace.careerSources.find((source) => source.id === id)?.name).filter(Boolean);
-      if (sources.length) lines.push(`- 출처: ${sources.join(', ')}`);
-      if (fact.status !== 'verified') lines.push('- 확인 상태: 검토 필요');
-    }
-  }
-  lines.push('', '## LLM 사용 규칙', '- 위 데이터에 있는 사실만 사용합니다.', '- 날짜, 수치, 회사명과 기술을 임의로 만들거나 과장하지 않습니다.', '- 필요한 정보가 없거나 서로 충돌하면 먼저 사용자에게 질문합니다.', '- 결과물을 작성하기 전에 어떤 경험을 사용할지 간단히 제안합니다.');
-  return lines.join('\n');
+type Copy=(name:string,v:string)=>void
+function Cell({row,f,fmt,copy,edit,limit}:{row:Entry; f:ReturnType<typeof fields>[number];fmt:Format;copy:Copy;edit:(key:string)=>void;limit:string}) {
+ const v=row.values[f.key]||''
+ const date=f.type==='date'&&v&&v!=='진행 중'
+ const display=date?dateText(v,fmt):v
+ const unknownDay=date&&!display
+ const desc=['short','long'].includes(f.key)
+ const excess=desc&&limit?lengthOf(v)-Number(limit):0
+ const best=desc&&recommend(row,limit)===f.key&&excess<=0
+ return <div className={'ci-cell'+(f.type==='long'?' ci-wide':'')+(best?' ci-best':'')} data-field={f.key}>
+   <div className="ci-cell-title">{f.label}
+     {v&&desc&&<span className={excess>0?'ci-red':''}>{lengthOf(v)}자{excess>0?' · '+excess+'자 초과':''}</span>}
+     {best&&<b>추천</b>}
+     {v&&!row.checked.includes(f.key)&&f.private!=='self'&&<small>확인 필요</small>}
+   </div>
+   {v?<div className="ci-line"><span className="ci-value">{unknownDay?dateText(v,0):display}</span>
+     <button type="button" className="ci-copy" aria-label={f.label+' 복사'} disabled={!!unknownDay} onClick={()=>copy(f.label,display)}>복사</button>
+   </div>:<button className="ci-missing" onClick={()=>edit(f.key)}>입력하기</button>}
+   {date&&v.length===7&&!unknownDay&&<div className="ci-reason">월까지만 확인됨 · 일자 복사 불가</div>}
+   {unknownDay&&<div className="ci-reason">일자를 몰라 일까지 복사할 수 없어요. <button onClick={()=>copy(f.label,dateText(v,0))}>월만 복사</button></div>}
+ </div>
 }
-
-function createJson(workspace: Workspace, includeSensitive: boolean, facts: CareerFact[]) {
-  const source = workspace.profile;
-  const profile = { name: source.name, englishName: source.englishName, role: source.role, target: source.target, summary: source.summary, location: source.location, skills: source.skills, links: { github: source.github, portfolio: source.portfolio, blog: source.blog, linkedin: source.linkedin }, educations: source.educations, experiences: source.experiences, projects: source.projects, certifications: source.certifications, languages: source.languages, awards: source.awards, activities: source.activities, militaryServices: source.militaryServices, ...(includeSensitive ? { email: source.email, phone: source.phone, birthDate: source.birthDate, address: source.address } : {}) };
-  return JSON.stringify({ schemaVersion: 1, generatedAt: new Date().toISOString(), profile, facts: facts.map((fact) => ({ ...fact, sourceNames: fact.sourceIds.map((id) => workspace.careerSources.find((source) => source.id === id)?.name).filter(Boolean) })), instructions: ['등록된 사실만 사용', '정보가 없거나 충돌하면 질문', '수치와 날짜를 추측하지 않음'] }, null, 2);
+function RecordFields({row,fmt,limit,copy,edit,done}:{row:Entry;done:()=>void;fmt:Format;limit:string;copy:Copy;edit:(key:string)=>void}) {
+ const list=fields(row.kind)
+ const [more,setMore]=useState(false)
+ const recommended=recommend(row,limit)
+ const core=list.filter(f=>!f.optional)
+ const extra=list.filter(f=>f.optional&&row.values[f.key])
+ const main=core.filter(f=>f.key!=='short'&&f.key!=='long')
+ const descriptions=list.filter(f=>[ 'short','long' ].includes(f.key)&&(!f.optional||row.values[f.key]))
+ const alongsideRole=extra.find(f=>(row.kind==='project'&&f.key==='team')||(row.kind==='work'&&f.key==='department'))
+ if(alongsideRole)main.splice(3,0,alongsideRole)
+ if(row.kind==='basic')main.push(...extra.filter(f=>['role','target','skills'].includes(f.key)))
+ const rest=extra.filter(f=>!descriptions.includes(f)&&!main.includes(f))
+ const alt=row.values[recommended==='short'?'long':'short']
+ const overflow=limit?lengthOf(alt)-Number(limit):0
+ const cell=(f:typeof list[number])=><Cell key={f.key} {...{row,f,fmt,copy,edit,limit}}/>
+ return <>
+   {row.unmapped&&!row.unmappedDone&&<details className="ci-extra ci-unmapped"><summary>옮기지 못한 값이 있어요</summary>
+     <p>아래 원문을 보고 필요한 내용을 직접 입력해 주세요.</p><pre>{JSON.stringify(row.unmapped,null,2)}</pre>
+     <button className="button small" onClick={done}>옮겨 적었어요</button></details>}
+   <div className="ci-grid">{main.map(cell)}</div>
+   {descriptions.length>0&&<div className="ci-texts">
+    {descriptions.filter(f=>more||!recommended||f.key===recommended).map(cell)}
+    {descriptions.length>1&&recommended&&<button className="ci-link" aria-expanded={more} onClick={()=>setMore(!more)}>{more?'다른 설명 접기':(recommended==='short'?'긴':'짧은')+' 설명도 보기'+(alt?' · '+lengthOf(alt)+'자'+(overflow>0?' ('+overflow+'자 초과)':''):' · 입력하기')}</button>}
+   </div>}
+   {rest.length>0&&<details className="ci-rest"><summary>추가 정보 {rest.length}칸</summary><div className="ci-grid">{rest.map(cell)}</div></details>}
+ </>
 }
-
-export function ProfilePage({ workspace, mutate, onDeleteAccount }: { workspace: Workspace; mutate: Mutation; onDeleteAccount: () => Promise<void> }) {
-  const [tab, setTab] = useState<VaultTab>('facts');
-  const [guideOpen, setGuideOpen] = useState(false);
-  const [textSourceOpen, setTextSourceOpen] = useState(false);
-  const [textSource, setTextSource] = useState<CareerSource | null>(null);
-  const [factOpen, setFactOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [resumeDetail, setResumeDetail] = useState<{ section: SectionKey; index: number } | null>(null);
-  const [resumeCategory, setResumeCategory] = useState('학력');
-  const [reviewOpen, setReviewOpen] = useState(false);
-  const [editingFact, setEditingFact] = useState<CareerFact | null>(null);
-  const [filter, setFilter] = useState<'all' | CareerFactStatus>('all');
-  const [includeSensitive, setIncludeSensitive] = useState(false);
-  const [includeReview, setIncludeReview] = useState(false);
-  const [format, setFormat] = useState<'markdown' | 'json'>('markdown');
-  const [notice, setNotice] = useState('');
-  const verified = workspace.careerFacts.filter((fact) => fact.status === 'verified').length;
-  const review = workspace.careerFacts.filter((fact) => fact.status === 'review').length;
-  const conflictIds = useMemo(() => {
-    const groups = new Map<string, CareerFact[]>();
-    workspace.careerFacts.filter((fact) => fact.status !== 'excluded').forEach((fact) => { const key = `${fact.category}:${fact.title.replace(/\s/g, '').toLowerCase()}`; groups.set(key, [...(groups.get(key) || []), fact]); });
-    return new Set([...groups.values()].filter((items) => items.length > 1).flat().map((fact) => fact.id));
-  }, [workspace.careerFacts]);
-  const filteredFacts = workspace.careerFacts.filter((fact) => filter === 'all' || fact.status === filter);
-  const resumeGroups = [
-    { label:'학력',section:'educations' as const,items:workspace.profile.educations.map((x,index)=>({section:'educations' as const,index,title:x.school,meta:[x.major,x.degree,[x.startDate,x.endDate].map(dateText).filter(Boolean).join(' ~ ')].filter(Boolean).join(' · '),detail:[x.gpa&&`전체 ${x.gpa}`,x.majorGpa&&`전공 ${x.majorGpa}`,x.description].filter(Boolean).join(' · '),verified:x.verified})) },
-    { label:'경력',section:'experiences' as const,items:workspace.profile.experiences.map((x,index)=>({section:'experiences' as const,index,title:x.company,meta:[x.position,[x.startDate,x.endDate].map(dateText).filter(Boolean).join(' ~ ')].filter(Boolean).join(' · '),detail:x.description,verified:x.verified})) },
-    { label:'프로젝트',section:'projects' as const,items:workspace.profile.projects.map((x,index)=>({section:'projects' as const,index,title:x.name,meta:[x.organization,x.role,[x.startDate,x.endDate].map(dateText).filter(Boolean).join(' ~ ')].filter(Boolean).join(' · '),detail:x.description,verified:x.verified})) },
-    { label:'자격증',section:'certifications' as const,items:workspace.profile.certifications.map((x,index)=>({section:'certifications' as const,index,title:x.name,meta:[x.issuer,dateText(x.acquiredDate)].filter(Boolean).join(' · '),detail:x.credentialId,verified:x.verified})) },
-    { label:'어학',section:'languages' as const,items:workspace.profile.languages.map((x,index)=>({section:'languages' as const,index,title:x.name,meta:[x.level,x.score,dateText(x.acquiredDate)].filter(Boolean).join(' · '),detail:'',verified:x.verified})) },
-    { label:'수상',section:'awards' as const,items:workspace.profile.awards.map((x,index)=>({section:'awards' as const,index,title:x.name,meta:[x.issuer,dateText(x.date)].filter(Boolean).join(' · '),detail:x.description,verified:x.verified})) },
-    { label:'활동·교육',section:'activities' as const,items:workspace.profile.activities.map((x,index)=>({section:'activities' as const,index,title:x.name,meta:[x.organization,x.role,[x.startDate,x.endDate].map(dateText).filter(Boolean).join(' ~ ')].filter(Boolean).join(' · '),detail:x.description,verified:x.verified})) },
-    { label:'병역',section:'militaryServices' as const,items:workspace.profile.militaryServices.map((x,index)=>({section:'militaryServices' as const,index,title:[x.branch,x.rank].filter(Boolean).join(' · '),meta:[x.role,[x.startDate,x.endDate].map(dateText).filter(Boolean).join(' ~ ')].filter(Boolean).join(' · '),detail:x.description,verified:x.verified})) }
-  ];
-  const selectedResumeGroup = resumeGroups.find((group) => group.label === resumeCategory) || resumeGroups[0];
-
-  const exportFacts = useMemo(() => workspace.careerFacts.filter((fact) => fact.status === 'verified' || (includeReview && fact.status === 'review')).filter((fact) => includeSensitive || !fact.sensitive)
-    .filter(fact => format === 'json' || categories.some(c => c.value !== 'profile' && c.value === fact.category)),
-    [workspace.careerFacts, includeReview, includeSensitive, format]);
-  const exportCount = resumeGroups.reduce((count, group) => count + group.items.length, exportFacts.length);
-  const exportContent = useMemo(() => format === 'markdown' ? createMarkdown(workspace, includeSensitive, exportFacts)
-    : createJson(workspace, includeSensitive, exportFacts), [workspace, includeSensitive, exportFacts, format]);
-
-  function showNotice(message: string) { setNotice(message); window.setTimeout(() => setNotice(''), 2200); }
-
-  async function uploadPdf(file?: File) {
-    if (!file) return;
-    if (file.type !== 'application/pdf') return window.alert('PDF 파일만 업로드할 수 있습니다.');
-    if (file.size > 100_000_000) return window.alert('파일은 100MB 이하여야 합니다.');
-    const data = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
-    const attachment = await mutate('PDF 업로드', () => api.uploadFile({ name: file.name, type: file.type, data }), { refresh: false }) as Attachment;
-    await mutate('원본 등록', () => api.createCareerSource({ name: file.name, type: 'resume', attachmentId: attachment.id }));
-  }
-
-  async function addTextSource(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const rawText = String(data.get('rawText'));
-    if (rawText.length > 150_000) return window.alert('텍스트는 150,000자까지 저장할 수 있습니다. 나누어 등록해 주세요.');
-    await mutate('원본 등록', () => api.createCareerSource({
-      name: String(data.get('name')), type: String(data.get('type')) as CareerSource['type'], rawText
-    }));
-    setTextSourceOpen(false);
-  }
-
-  async function removeSource(source: CareerSource) {
-    if (!window.confirm(`“${source.name}”과 이 자료에 연결된 정보를 모두 삭제할까요?`)) return;
-    await mutate('원본 삭제', () => api.deleteCareerSource(source.id));
-  }
-
-  function openFact(fact?: CareerFact) { setEditingFact(fact || null); setFactOpen(true); }
-  async function saveFact(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const payload = {
-      category: String(data.get('category')) as CareerFactCategory, title: String(data.get('title')), organization: String(data.get('organization')),
-      period: String(data.get('period')), description: String(data.get('description')), achievements: String(data.get('achievements')),
-      skills: String(data.get('skills')).split(',').map((item) => item.trim()).filter(Boolean), sourceIds: data.getAll('sourceIds').map(String),
-      status: String(data.get('status')) as CareerFactStatus, sensitive: data.get('sensitive') === 'on'
-    };
-    if (editingFact) await mutate('정보 수정', () => api.updateCareerFact(editingFact.id, payload));
-    else await mutate('정보 추가', () => api.createCareerFact(payload));
-    setFactOpen(false); setEditingFact(null);
-  }
-
-  async function setStatus(fact: CareerFact, status: CareerFactStatus) { if (status === 'verified' && fact.status === 'review' && !fact.sensitive) return promoteFact(fact); await mutate(status === 'verified' ? '정보 확인' : '정보 제외', () => api.updateCareerFact(fact.id, { status })); }
-  async function promoteFact(fact: CareerFact) {
-    const suggested = fact.category === 'education' ? '학력' : fact.category === 'experience' ? '경력' : fact.category === 'project' ? '프로젝트' : fact.category === 'certification' ? '자격증' : fact.category === 'language' ? '어학' : fact.category === 'activity' ? '활동' : '';
-    const target = window.prompt('정식 이력 분류: 학력, 경력, 프로젝트, 자격증, 어학, 수상, 활동, 병역', suggested); if (!target) return;
-    const [startDate='',endDate=''] = fact.period.split(/\s*~\s*/); const next: Profile = { ...workspace.profile };
-    if(target==='학력')next.educations=[...next.educations,{school:fact.organization||fact.title,major:fact.organization?fact.title:'',degree:'',status:'',startDate,endDate,gpa:'',description:fact.description,verified:true}];
-    else if(target==='경력')next.experiences=[...next.experiences,{company:fact.organization,department:'',position:fact.title,employmentType:'',startDate,endDate,description:fact.description,achievements:fact.achievements,verified:true}];
-    else if(target==='프로젝트')next.projects=[...next.projects,{name:fact.title,organization:fact.organization,role:'',tech:fact.skills.join(', '),startDate,endDate,url:'',description:fact.description,achievements:fact.achievements,verified:true}];
-    else if(target==='자격증')next.certifications=[...next.certifications,{name:fact.title,issuer:fact.organization,acquiredDate:fact.period,credentialId:fact.description,verified:true}];
-    else if(target==='어학')next.languages=[...next.languages,{name:fact.title,level:fact.description,score:'',acquiredDate:fact.period,verified:true}];
-    else if(target==='수상')next.awards=[...next.awards,{name:fact.title,issuer:fact.organization,date:fact.period,description:[fact.description,fact.achievements].filter(Boolean).join('\n'),verified:true}];
-    else if(target==='활동')next.activities=[...next.activities,{name:fact.title,organization:fact.organization,role:'',startDate,endDate,description:fact.description,achievements:fact.achievements,skills:fact.skills,verified:true}];
-    else if(target==='병역')next.militaryServices=[...next.militaryServices,{branch:fact.organization,rank:'',role:fact.title,startDate,endDate,dischargeType:'',description:[fact.description,fact.achievements].filter(Boolean).join('\n'),verified:true}];
-    else return window.alert('목록에 있는 분류를 입력해 주세요.');
-    await mutate('정식 이력 반영',async()=>{await api.updateProfile(next);return api.updateCareerFact(fact.id,{status:'excluded'});});
-  }
-  async function removeFact(fact: CareerFact) { if (window.confirm('이 항목을 완전히 삭제할까요?')) await mutate('정보 삭제', () => api.deleteCareerFact(fact.id)); }
-
-  async function saveProfile(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const profile: Profile = { ...workspace.profile, name: String(data.get('name')), role: String(data.get('role')), target: String(data.get('target')), summary: String(data.get('summary')), email: String(data.get('email')), phone: String(data.get('phone')), location: String(data.get('location')), skills: String(data.get('skills')).split(',').map((item) => item.trim()).filter(Boolean) };
-    await mutate('기본 정보 저장', () => api.updateProfile(profile));
-    setProfileOpen(false);
-  }
-
-  async function copyExport() { await copyText(exportContent); showNotice('클립보드에 복사했습니다.'); }
-  async function deleteAccount() { if (window.prompt('계정과 모든 데이터를 삭제합니다. 계속하려면 “탈퇴”를 입력하세요.') === '탈퇴') await onDeleteAccount(); }
-
-  return <>
-    <div className="page-head vault-page-head"><div><h1>{workspace.profile.name || '나의 커리어'}</h1><p>{workspace.profile.target || workspace.profile.summary || '경험과 역량을 한곳에 정리하는 나의 커리어 포트폴리오'}</p></div><button className="button" onClick={() => setProfileOpen(true)}>프로필 편집</button></div>
-    <section className="vault-overview">
-      <button className={tab === 'facts' ? 'active' : ''} onClick={() => setTab('facts')}><i>01</i><span><b>내 커리어</b><small>이력·프로젝트·활동</small></span></button>
-      <button className={tab === 'sources' ? 'active' : ''} onClick={() => setTab('sources')}><i>02</i><span><b>자료 보관함</b><small>PDF·원본 {workspace.careerSources.length}개</small></span></button>
-      <button className={tab === 'export' ? 'active' : ''} onClick={() => setTab('export')}><i>03</i><span><b>AI용 내보내기</b><small>{exportCount}개 포함</small></span></button>
-    </section>
-
-    {tab === 'sources' && <section className="vault-panel">
-      <div className="vault-panel-head"><div><h2>이력서와 포트폴리오</h2><p>경력 정리를 맡기려면 연결한 봇에 필요한 내용만 직접 보내세요.</p></div><div className="source-actions"><label className="button primary file-button">PDF 업로드<input type="file" accept="application/pdf" hidden onChange={(event) => void uploadPdf(event.target.files?.[0])} /></label><button className="button" onClick={() => setTextSourceOpen(true)}>텍스트 붙여넣기</button></div></div>
-      {!workspace.careerSources.length ? <div className="vault-empty"><span>01</span><h3>첫 번째 이력서를 등록해 보세요</h3><p>PDF를 올리거나 텍스트를 붙여 넣으면 원본만 보관합니다.</p><div><label className="button primary file-button">PDF 선택<input type="file" accept="application/pdf" hidden onChange={(event) => void uploadPdf(event.target.files?.[0])} /></label><button className="button" onClick={() => setGuideOpen(true)}>먼저 사용법 보기</button></div></div> : <div className="source-list">{workspace.careerSources.map((source) => {
-        const facts = workspace.careerFacts.filter((fact) => fact.sourceIds.includes(source.id));
-        const pending = facts.filter((fact) => fact.status === 'review').length;
-        return <article className="source-card" key={source.id}><div className="source-icon">{source.attachmentId ? 'PDF' : 'TXT'}</div><div className="source-main"><div className="source-title"><strong>{source.name}</strong><span>{sourceTypeLabel[source.type]}</span></div><p>{facts.length ? `${facts.length}개 항목 연결 · ${pending ? `${pending}개 확인 필요` : '검토 완료'}` : '원본 보관 중'}</p></div><div className="source-controls">{source.attachmentId && <button onClick={() => window.open(api.fileUrl(source.attachmentId!), '_blank', 'noopener')}>열기</button>}{source.rawText && <button onClick={() => setTextSource(source)}>열기</button>}<button className="danger-text" onClick={() => void removeSource(source)}>삭제</button></div></article>;
-      })}</div>}
-      <aside className="vault-tip"><b>자료가 여러 개인가요?</b><span>최신 이력서뿐 아니라 직무별 이력서와 포트폴리오도 함께 등록하면 빠진 경험과 서로 다른 날짜를 찾기 쉽습니다.</span></aside>
-    </section>}
-
-    {tab === 'facts' && <section className="vault-panel">
-      <div className="career-profile-hero"><div className="career-monogram">{(workspace.profile.name || '나')[0]}</div><div><h2>{workspace.profile.role || '희망 직무를 입력하세요'}</h2><p>{workspace.profile.summary || workspace.profile.target || '나를 설명하는 커리어 소개를 입력하세요.'}</p><div className="tag-row">{workspace.profile.skills.slice(0,8).map((skill) => <span className="tag" key={skill}>{skill}</span>)}</div></div><aside><b>{resumeGroups.reduce((sum, group) => sum + group.items.length, 0)}</b><small>정리된 이력</small></aside></div>
-      <section className="canonical-resume">
-        <div className="canonical-resume-head"><div><h2>커리어 기록</h2><p>분류를 선택해 상세 이력과 연결된 자료를 확인하세요.</p></div><button type="button" className="button primary" onClick={() => setResumeDetail({ section: selectedResumeGroup.section, index: -1 })}>+ 직접 추가</button></div>
-        <div className="resume-category-row">{resumeGroups.map((group) => <button type="button" key={group.label} className={resumeCategory === group.label ? 'active' : ''} onClick={() => setResumeCategory(group.label)}><span>{group.label}</span><b>{group.items.length}</b></button>)}</div>
-        {selectedResumeGroup.items.length ? <div className="canonical-items">{selectedResumeGroup.items.map((item) => <article className="canonical-item" key={`${item.section}-${item.index}`} onClick={() => setResumeDetail({ section:item.section,index:item.index })}><div><strong>{item.title || '제목 미입력'}</strong><em className={item.verified ? 'verified' : ''}>{item.verified ? '검수 완료' : '검수 필요'}</em></div>{item.meta && <span>{item.meta}</span>}{item.detail && <p>{item.detail}</p>}<small>상세 보기 · 수정 · 자료 관리 →</small></article>)}</div> : <div className="canonical-empty">등록된 {selectedResumeGroup.label} 정보가 없습니다.</div>}
+const initialOpen:Group[]=['basic']
+type Panel='bot'|'company'|'source'|'fallback'|null
+type Props={workspace:Workspace;mutate:Mutation;owner:string;leaveGuard:LeaveGuard}
+export function ProfilePage({workspace,mutate,owner,leaveGuard}:Props){
+ const career=useCareer(owner,leaveGuard)
+ if(!career.state||!career.snapshot)return <section className="card"><h1>내 정보</h1>
+   {career.error?<p role="alert">{career.error} <button className="button" onClick={()=>window.location.reload()}>다시 열기</button></p>:'기록을 불러오고 있어요.'}</section>
+ return <Book {...{workspace,mutate,career,state:career.state,snapshot:career.snapshot}}/>
+}
+type Store=ReturnType<typeof useCareer>
+function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'mutate'>&{career:Store;state:Saved;snapshot:NonNullable<Store['snapshot']>}){
+ const {persist,error,comparison,conflict}=career
+ const [current,setCurrent]=useState('')
+ const [notice,setNotice]=useState('')
+ const [panel,setPanel]=useState<Panel>(null)
+ const [editing,setEditing]=useState<{row:Entry;key?:string;fromList?:boolean;fact?:CareerFact}>()
+ const [review,setReview]=useState<Entry[]>()
+ const [firstName,setFirstName]=useState('')
+ const starting=state.entries.length===0
+ const [only,setOnly]=useState(false)
+ const [opened,setOpened]=useState(initialOpen)
+ const [tools,setTools]=useState(false)
+ const [fallback,setFallback]=useState('')
+ const timer=useRef(0)
+ useEffect(()=>()=>window.clearTimeout(timer.current),[])
+ useEffect(()=>career.setEditing(!!editing||!!firstName.trim()||panel==='source'),[editing,firstName,panel,career.setEditing])
+ const applications=workspace.applications.map(a=>{
+   const job=workspace.jobs.find(j=>j.id===a.jobId)
+   return {id:a.id,status:a.status,company:job?.company||'회사 확인 필요',role:job?.role||'직무 확인 필요'}
+ })
+ const plan=state.plans.find(p=>p.id===current)
+ const blocked=!!plan&&snapshot.blockedPlans?.includes(plan.id)
+ const archivedNotice='다른 창에서 보관한 지원이라 바꿀 수 없어요.'
+ const options=plan||state
+ const sequence=ordered(state,plan)
+ const selected=plan?chosen(state,plan):[]
+ const unlinked=snapshot.facts.filter(f=>!state.ignored?.includes(f.id)&&!state.entries.some(e=>e.factId===f.id))
+ const waiting=unlinked.filter(f=>f.status==='review'&&!snapshot.represented?.includes(f.id))
+ const previous=unlinked.filter(f=>f.status==='verified')
+ const basic=state.entries.find(e=>e.kind==='basic')
+ const needsBasic=basic&&reviewFields(basic).some(f=>!basic.checked.includes(f.key))
+ const hidden=sensitiveTitles(snapshot.facts)
+ const eligible=previous.filter(f=>!f.sensitive&&!hidden.has(f.title)&&!!f.title?.trim()&&f.title.trim()!=='확인 필요')
+ function inspect(){
+   const rows=eligible.map(f=>proposal(f,workspace.careerSources))
+   if(needsBasic)rows.unshift(basic)
+   setReview(rows)
+ }
+ function confirm(rows:Entry[]){
+   const fresh=rows.filter(r=>r.factId)
+   const entries=state.entries.map(e=>rows.find(r=>r.id===e.id)||e).concat(fresh)
+   const plans=state.plans.map(p=>applications.some(a=>a.id===p.id)||p.id.startsWith('manual-')
+     ?{...p,order:[...p.order,...fresh.map(r=>r.id)]}:p)
+   persist({...state,entries,plans,none:state.none.filter(id=>!fresh.some(r=>groupOf(r.kind).id===id))})
+   setReview(undefined)
+ }
+ function remove(row:Entry){
+   const omit=(ids:string[])=>ids.filter(id=>id!==row.id)
+   const plans=state.plans.map(p=>({...p,ids:omit(p.ids),order:omit(p.order),omit:omit(p.omit),auto:p.auto&&omit(p.auto)}))
+   const next={...state,entries:state.entries.filter(r=>r.id!==row.id),plans}
+   if(row.factId&&!state.ignored?.includes(row.factId))next.ignored=[...(state.ignored||[]),row.factId]
+   persist(next)
+   setEditing(undefined)
+   if(!next.entries.length){setCurrent('');setOnly(false);setOpened(initialOpen)}
+ }
+ function resolvePending(index:number,accept:boolean){
+   const pending=[...(state.pending||[])]
+   const [change]=pending.splice(index,1)
+   const entries=state.entries.map(r=>r.kind!=='basic'||!accept?r:{
+     ...r,values:{...r.values,[change.key]:change.value},checked:r.checked.filter(k=>k!==change.key)
+   })
+   persist({...state,entries,pending})
+ }
+ function original(row:Entry){
+   if(row.factId)return snapshot.facts.find(f=>f.id===row.factId)
+   if(!row.origin)return
+   const [key,n]=row.origin.split(':')
+   if(key==='stories')return snapshot.stories[Number(n)]
+   const v=snapshot.profile[key as keyof typeof snapshot.profile]
+   return Array.isArray(v)?v[Number(n)]:snapshot.profile
+ }
+ const grouped=groups.map(g=>{
+    const all=sequence.filter(x=>g.kinds.includes(x.kind)), none=state.none.includes(g.id)
+    const rows=only?all.filter(x=>selected.includes(x)):all
+    const gaps=none?[]:rows.flatMap(row=>emptyFields(row).map(field=>({row,field})))
+    return {...g,rows,none,gaps}
+ }).filter(g=>!only||g.rows.length)
+ const incomplete=grouped.filter(g=>g.gaps.length>0)
+ const blanks=incomplete.reduce((n,g)=>n+g.gaps.length,0)
+ function notify(msg:string) {
+   setNotice(msg); window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>setNotice(''),2000)
+ }
+ function settings(change:Partial<Pick<Saved,'limit'|'format'>>){
+   if(!plan)persist({...state,...change})
+   else persist({...state,plans:state.plans.map(p=>p===plan?{...p,...change}:p)})
+ }
+ function focusGroup(id:Group){
+   setOpened(old=>old.includes(id)?old:[...old,id])
+   setTools(false)
+   requestAnimationFrame(()=>document.getElementById('ci-'+id)?.scrollIntoView({block:'start'}))
+ }
+ function edit(kind:Kind){
+   const existing=kind==='basic'&&state.entries.find(e=>e.kind==='basic')
+   setEditing({row:existing||createEntry(kind)})
+ }
+ function save(entry:Entry){
+   const fresh=!state.entries.some(x=>x.id===entry.id)
+   if(fresh&&entry.kind==='basic'&&state.entries.some(x=>x.kind==='basic'))return false
+   const row=fresh?{...entry,id:entry.kind==='basic'?'profile':entry.id==='profile'?crypto.randomUUID():entry.id}:entry
+   const rows=state.entries.map(x=>x.id===row.id?row:x)
+   if(!rows.some(x=>x.id===row.id))rows.push(row)
+   const id=groupOf(row.kind).id
+   const plans=fresh?state.plans.map(p=>applications.some(a=>a.id===p.id)||p.id.startsWith('manual-')?{...p,order:[...p.order,row.id]}:p):state.plans
+   if(!persist({...state,entries:rows,plans,none:state.none.filter(g=>g!==id)}))return false
+   setEditing(undefined);if(fresh)setOnly(false)
+   setFirstName('')
+   if(!editing?.fromList)focusGroup(id)
+   return true
+ }
+ async function copy(name:string,value:string){
+   try{await navigator.clipboard.writeText(value);notify(name+' 복사 완료')}
+   catch{setFallback(value);setPanel('fallback')}
+ }
+ function begin(id:string,name:string){
+   if(!state.plans.some(p=>p.id===id)){
+     const next={id,name,ids:[],order:state.entries.map(r=>r.id),omit:[],caps:{},format:state.format,limit:state.limit}
+     persist({...state,plans:[...state.plans,next]})
+   }
+   setCurrent(id);setOnly(false);setPanel(null);setTools(false);setOpened([]);window.scrollTo(0,0)
+ }
+ function updatePlan(change:Partial<Plan>){
+   persist({...state,plans:state.plans.map(p=>p===plan?{...p,...change}:p)})
+ }
+ function move(r:Entry,adjacent:Entry){
+   const rows=[...sequence],i=rows.indexOf(r),j=rows.indexOf(adjacent)
+   if(i<0||j<0)return
+   ;[rows[i],rows[j]]=[rows[j],rows[i]]
+   if(plan)updatePlan({order:rows.map(x=>x.id)})
+   else persist({...state,entries:rows})
+ }
+ function pick(r:Entry,g:Group){
+   if(!plan)return
+   const ids=plan.ids.filter(id=>id!==r.id)
+   const omit=plan.omit.filter(id=>id!==r.id)
+   const auto=plan.auto?.filter(id=>id!==r.id)
+   if(selected.includes(r))return updatePlan({ids,auto,omit:[...omit,r.id]})
+   const cap=Number(plan.caps[g])
+   const picked=selected.filter(x=>groupOf(x.kind).id===g)
+   const order=sequence.map(x=>x.id)
+   const last=picked.at(-1)
+   if(cap&&last&&picked.length>=cap&&picked.every(x=>ids.includes(x.id))&&order.indexOf(r.id)>order.indexOf(last.id)){
+     order.splice(order.indexOf(r.id),1)
+     order.splice(order.indexOf(last.id),0,r.id)
+   }
+   updatePlan({ids:[...ids,r.id],auto,omit,order})
+ }
+ function changeCap(g:Group,n:string){
+   if(!plan||!/^\d{0,6}$/.test(n))return
+   const same=new Set(sequence.filter(r=>groupOf(r.kind).id===g).map(r=>r.id))
+   // Keep a cleared limit's choices visible without pinning them on the next limit.
+   const auto=(plan.auto||[]).filter(id=>!same.has(id))
+   if(!n&&!plan.ids.some(id=>same.has(id)))auto.push(...selected.filter(x=>same.has(x.id)).map(x=>x.id))
+   updatePlan({caps:{...plan.caps,[g]:n},auto})
+ }
+ const close=()=>setPanel(null)
+ const jump=(id:Group)=>setOpened(opened.includes(id)?opened.filter(k=>k!==id):[...opened,id])
+ const needsReview=(r:Entry)=>(!!r.unmapped&&!r.unmappedDone)||fields(r.kind).some(f=>r.values[f.key]&&f.private!=='self'&&!r.checked.includes(f.key))
+ const emptyGroup=(id:Group,none:boolean)=>{
+   const next=none?state.none.filter(n=>n!==id):[...state.none,id]
+   if(persist({...state,none:next})){
+     if(!none)setOpened(opened.filter(n=>n!==id))
+     notify(none?'다시 표시했어요.':'기록은 남기고 빈칸과 봇 응답에서 뺐어요.')
+   }
+ }
+ return <div className={starting?'ci ci-starting':'ci'}>
+   <div className="page-head ci-head"><div>
+     <div className="ci-line"><h1>내 정보</h1>
+       <small role="status" className="ci-sync">{error?'저장 확인 필요':career.dirty||career.busy?'저장 중…':'서버와 동기화됨'}</small></div>
+     <p>{starting?'먼저 이름 한 칸만 적어 보세요.':'지원서에 필요한 칸을 바로 복사하세요.'}</p>
+   </div><div className="ci-actions">
+     {starting?<button className="button" onClick={()=>setPanel('source')}><Icon name="archive" size={16}/>이전 자료와 원문</button>:<>
+     <button className="button" disabled={career.dirty||career.busy} onClick={()=>setPanel('bot')}><Icon name="sliders" size={16}/>봇에게 보일 정보</button>
+     <button className="button primary" onClick={()=>setPanel('company')}><Icon name="briefcase" size={17}/>{plan?'회사 바꾸기':'회사별로 고르기'}</button>
+     </>}
+   </div></div>
+   {!plan&&(needsBasic||eligible.length>0)&&<div className="ci-line ci-migration">
+     <p>{needsBasic?'기본정보를 확인하면 봇이 다시 읽어요.':'이전 검토함의 내용은 직접 확인한 뒤 봇이 읽어요.'}</p>
+     <button className="button small" onClick={inspect}>내용 보고 한 번에 확인</button>
+   </div>}
+   {!blocked&&!!snapshot.blockedPlans?.length&&<p role="alert" className="ci-raw">{archivedNotice} 다른 기록은 그대로 저장했어요.</p>}
+   {snapshot.legacyChanged&&<p className="ci-raw">이전 버전에서 바뀐 자료가 있어요. 추가되거나 달라진 내용은 확인이 필요한 후보로 옮겼어요. 기존 기록은 그대로 남아요.</p>}
+   {!plan&&state.pending?.map((item,i)=><section className="card ci-review" key={i}>
+     <b>{fields('basic').find(f=>f.key===item.key)?.label} · 다른 값이 있어요</b>
+     <p>현재 값　{basic?.values[item.key]||'빈칸'}</p><p>새 후보　{item.value}</p>
+     <div className="ci-actions"><button className="button small" disabled={!basic} onClick={()=>resolvePending(i,true)}>후보로 바꾸기</button>
+     <button className="button small" onClick={()=>resolvePending(i,false)}>안 쓸래요</button></div>
+   </section>)}
+   {error&&<div role="alert" className="card ci-problem">
+      <strong>{error}</strong><p>이 창에 초안이 남아 있어요. 저장하기 전에는 창을 닫지 마세요. 민감한 정보 허용은 다시 확인해 주세요.</p>
+      {comparison&&conflict?<><details><summary>내 초안과 서버 기록 비교 · 겹친 항목 {comparison.conflicts.length}개</summary>
+       <div className="ci-grid"><Comparison title="내 초안" book={state} other={conflict.book}/><Comparison title="서버 기록" book={conflict.book} other={state}/></div>
+      </details>
+      <div className="ci-actions">
+        <button className="button small" onClick={()=>career.resolve(false)}>초안 버리고 최신 기록 열기</button>
+        <button className="button primary small" onClick={()=>career.resolve(true)}>{comparison.conflicts.length?'겹친 기록은 내 초안으로 저장':'두 창의 변경 함께 저장'}</button>
+      </div></>:<div className="ci-actions"><button className="button small" onClick={()=>void career.compare()}>최신 기록 확인</button><button className="button small" onClick={career.retry}>다시 저장</button></div>}
+   </div>}
+   {!plan&&[waiting,previous].map((items,i)=>items.length>0&&<details key={i} className="card ci-review">
+     <summary>{i?'이전 검토함에서 옮길 기록':'확인할 제안'} {items.length}건</summary>
+     {items.map(f=><div key={f.id} className="ci-document">
+       <b>{f.title}</b><p>{[f.organization,f.period,f.description].filter(Boolean).join(' · ')}</p>
+       {duplicate(state.entries,{kind:'work',id:'',values:{name:f.title},checked:[]})&&<small>같은 이름의 기록이 이미 있어요.</small>}
+       {f.sensitive?<small>나만 보기 · 민감한 기록은 봇과 공유하지 않습니다.</small>:
+        <button className="button small" onClick={()=>setEditing({row:proposal(f,workspace.careerSources),fact:f})}>종류와 내용 확인</button>}
+       <button className="button small" onClick={()=>persist({...state,ignored:[...(state.ignored||[]),f.id]})}>안 쓸래요</button>
+     </div>)}
+   </details>)}
+   {plan&&<section className="ci-picking">
+     <div><strong>{applications.some(a=>a.id===plan.id)?applications.filter(a=>a.id===plan.id).map(a=>[a.company,a.role].join(' · ')):plan.name}</strong>
+       <p role={blocked?'alert':undefined}>{blocked?archivedNotice:only?selected.length+'건을 모았어요. 필요한 칸을 복사하세요.':'이 지원에서만 순서가 바뀌어요. 직접 고른 기록을 먼저 넣고, 뺀 기록은 건너뛰어요.'}</p></div>
+     <div className="ci-actions"><button className="button primary" onClick={()=>{setOnly(!only);if(!only)setOpened(groups.map(g=>g.id))}}>{only?'전체에서 고르기':'고른 것만 보기 · '+selected.length+'건'}</button>
+     <button className="button" onClick={()=>{setCurrent('');setOnly(false);setOpened(initialOpen)}}>고르기 종료</button></div>
+   </section>}
+   <div className="ci-layout">
+    {!starting&&<aside className={'ci-side'+(tools?' ci-show':'')}>
+     <button className="ci-tool-toggle" aria-expanded={tools} onClick={()=>setTools(!tools)}><Icon name="sliders" size={17}/>복사 설정 <span>{fmtLabels[options.format]} · {options.limit?options.limit+'자':'제한 없음'}</span><i className="ci-arrow"/></button>
+     <div className="ci-tools">
+      <section className="card">
+       <h2>복사 설정</h2>
+       <div className="ci-setting">날짜 형식</div>
+       <div className="ci-formats" role="group" aria-label="날짜 형식">{fmtLabels.map((label,i)=><button key={label} aria-pressed={options.format===i} onClick={()=>settings({format:i as Format})}>{label}</button>)}</div>
+       <label className="ci-limit">설명 글자 수 <span><input aria-label="설명 글자 수" inputMode="numeric" placeholder="제한 없음" value={options.limit} onChange={ev=>{const n=ev.target.value;if(/^\d{0,6}$/.test(n))settings({limit:n})}}/>자</span></label>
+       <p className="ci-note">공백을 포함해 한도 안에서 가장 긴 설명을 추천해요. 원문은 자르지 않아요.</p>
       </section>
-      <div className="review-drawer-head"><button onClick={() => setReviewOpen((value) => !value)}><span><b>가져온 정보 검토함</b><small>정식 이력에 반영하기 전 확인하는 임시 보관함</small></span><em>{review}개 검토 필요</em><i>{reviewOpen ? '−' : '+'}</i></button></div>
-      {reviewOpen && <div className="review-drawer"><div className="vault-panel-head fact-head"><div><h2>가져온 내용을 확인하세요</h2><p>확인 후 정식 이력으로 반영하거나 제외할 수 있습니다.</p></div><button className="button" onClick={() => openFact()}>+ 직접 추가</button></div>
-      <div className="fact-toolbar"><div className="filters">{([['all', '전체'], ['review', `검토 필요 ${review}`], ['verified', `확인 완료 ${verified}`], ['excluded', '제외됨']] as const).map(([value, label]) => <button key={value} className={`filter ${filter === value ? 'active' : ''}`} onClick={() => setFilter(value)}>{label}</button>)}</div><span>{conflictIds.size ? `중복 가능성 ${conflictIds.size}개` : '충돌 없음'}</span></div>
-      {!filteredFacts.length ? <div className="vault-empty compact"><h3>{workspace.careerFacts.length ? '이 조건에 해당하는 정보가 없습니다.' : '아직 등록된 커리어 정보가 없습니다.'}</h3><p>{workspace.careerFacts.length ? '다른 필터를 선택해 보세요.' : '직접 추가하거나 연결한 봇이 제안한 내용을 여기서 확인하세요.'}</p><button className="button" onClick={() => openFact()}>정보 직접 추가</button></div> : <div className="fact-list">{filteredFacts.map((fact) => <article className={`fact-card fact-${fact.status}`} key={fact.id}><div className="fact-meta"><span>{categoryLabel[fact.category]}</span>{conflictIds.has(fact.id) && <em>중복 확인</em>}{fact.sensitive && <em>개인정보</em>}</div><div className="fact-content"><div><h3>{fact.title}</h3><p>{[fact.organization, fact.period].filter(Boolean).join(' · ') || '소속과 기간 정보 없음'}</p></div><div className={`fact-status ${fact.status}`}>{fact.status === 'verified' ? '확인 완료' : fact.status === 'excluded' ? '제외됨' : '검토 필요'}</div></div>{fact.description && <p className="fact-description">{fact.description}</p>}{fact.achievements && <div className="fact-achievement"><b>성과</b>{fact.achievements}</div>}{fact.skills.length > 0 && <div className="tag-row">{fact.skills.map((skill) => <span className="tag" key={skill}>{skill}</span>)}</div>}<div className="fact-source">출처: {fact.sourceIds.map((id) => workspace.careerSources.find((source) => source.id === id)?.name).filter(Boolean).join(', ') || '직접 입력'}</div><div className="fact-actions"><button onClick={() => openFact(fact)}>수정</button>{fact.status !== 'verified' && <button className="verify" onClick={() => void setStatus(fact, 'verified')}>내용 확인 완료</button>}{fact.status === 'verified' && <button onClick={() => void setStatus(fact, 'review')}>다시 검토</button>}{fact.status !== 'excluded' && <button onClick={() => void setStatus(fact, 'excluded')}>내보내기 제외</button>}<button className="danger-text" onClick={() => void removeFact(fact)}>삭제</button></div></article>)}</div>}</div>}
-    </section>}
-
-    {tab === 'export' && <section className="vault-panel export-panel">
-      <div className="vault-panel-head"><div><h2>ChatGPT에 전달할 데이터를 만드세요</h2><p>자소서를 여기서 만들지 않습니다. 검증된 커리어 데이터를 복사해 원하는 채팅에서 사용하세요.</p></div></div>
-      <div className="export-layout"><aside className="export-settings"><h3>내보내기 설정</h3><label className="switch-row"><span><b>검토 중인 정보 포함</b><small>아직 확인하지 않은 내용도 포함합니다.</small></span><input type="checkbox" checked={includeReview} onChange={(event) => setIncludeReview(event.target.checked)} /></label><label className="switch-row"><span><b>개인정보 포함</b><small>연락처와 민감 표시 항목을 포함합니다.</small></span><input type="checkbox" checked={includeSensitive} onChange={(event) => setIncludeSensitive(event.target.checked)} /></label><div className="format-choice"><span>파일 형식</span><button className={format === 'markdown' ? 'active' : ''} onClick={() => setFormat('markdown')}>Markdown</button><button className={format === 'json' ? 'active' : ''} onClick={() => setFormat('json')}>JSON</button></div><div className="export-summary"><span>포함되는 정보</span><strong>{exportCount}개</strong><small>{includeSensitive ? '개인정보 포함' : '개인정보 제외'}</small></div></aside><div className="export-preview"><div className="preview-head"><div><span>미리보기</span><small>{format === 'markdown' ? 'ChatGPT에 바로 붙여넣기 좋음' : 'API와 자동화에 적합'}</small></div><div><button className="button small" onClick={() => downloadText(`folio-career-data.${format === 'markdown' ? 'md' : 'json'}`, exportContent, format === 'markdown' ? 'text/markdown' : 'application/json')}>파일 저장</button><button className="button primary small" onClick={() => void copyExport()}>전체 복사</button></div></div><pre>{exportContent}</pre></div></div>
-      {!exportCount && <aside className="vault-warning"><b>포함된 이력과 검토함 항목이 없습니다.</b><span>커리어 기록이나 내보내기 설정을 확인하세요.</span><button onClick={() => setTab('facts')}>지금 확인하기 →</button></aside>}
-    </section>}
-
-    <section className="vault-data-management"><span>계정 데이터</span><div><button onClick={() => window.location.assign(api.exportUrl())}>전체 백업 JSON</button><button className="danger-text" onClick={() => void deleteAccount()}>계정 탈퇴</button></div></section>
-    {notice && <div className="vault-notice">✓ {notice}</div>}
-    {resumeDetail && <ResumeDetailModal section={resumeDetail.section} index={resumeDetail.index} profile={workspace.profile} attachments={workspace.attachments} mutate={mutate} onClose={() => setResumeDetail(null)} />}
-
-    {guideOpen && <Modal title="커리어 데이터 보관함 사용법" kicker="QUICK GUIDE" onClose={() => setGuideOpen(false)}><div className="guide-flow"><div><i>1</i><span><b>원본을 모두 등록하세요</b><small>최신 이력서뿐 아니라 직무별 버전과 포트폴리오도 함께 넣습니다.</small></span></div><div><i>2</i><span><b>커리어 정보를 확인하세요</b><small>날짜, 회사명, 성과 수치를 원본과 비교한 뒤 ‘내용 확인 완료’를 누릅니다.</small></span></div><div><i>3</i><span><b>중복과 충돌을 정리하세요</b><small>비슷한 항목이 여러 개면 최신 정보만 남기거나 내용을 합칩니다.</small></span></div><div><i>4</i><span><b>LLM용 데이터를 복사하세요</b><small>Markdown을 복사해 ChatGPT 대화 첫 메시지에 붙여넣습니다.</small></span></div></div><div className="guide-example"><b>ChatGPT에서는 이렇게 시작하세요</b><p>“아래는 사실 확인을 마친 내 커리어 데이터야. 이 정보만 사용하고, 부족한 내용은 추측하지 말고 질문해 줘.”</p></div><div className="guide-privacy"><b>개인정보 보호</b><p>기본 내보내기에서는 이메일·전화번호와 민감 표시 항목을 제외합니다. 지원서에 꼭 필요할 때만 개인정보 포함을 켜세요.</p></div><div className="modal-actions"><button className="button primary" onClick={() => setGuideOpen(false)}>시작하기</button></div></Modal>}
-    {textSource && <Modal title={textSource.name} kicker="SOURCE" onClose={() => setTextSource(null)}>
-      <label>원문<textarea readOnly rows={14} value={textSource.rawText} /></label>
-    </Modal>}
-    {textSourceOpen && <Modal title="텍스트로 원본 등록" kicker="ADD SOURCE" onClose={() => setTextSourceOpen(false)}><form onSubmit={addTextSource}><div className="form-grid two"><label>자료 이름<input name="name" required placeholder="예: 2026 백엔드 이력서" /></label><label>자료 종류<select name="type" defaultValue="resume"><option value="resume">이력서</option><option value="portfolio">포트폴리오</option><option value="career-note">경력 메모</option></select></label></div><label>전체 내용<textarea name="rawText" required rows={14} placeholder="이력서나 포트폴리오 내용을 그대로 붙여넣으세요. 형식이 깨져도 괜찮습니다." /></label><div className="modal-actions"><button type="button" className="button ghost" onClick={() => setTextSourceOpen(false)}>취소</button><button className="button primary">원본 저장</button></div></form></Modal>}
-    {factOpen && <Modal title={editingFact ? '커리어 정보 수정' : '커리어 정보 직접 추가'} kicker="CAREER FACT" onClose={() => { setFactOpen(false); setEditingFact(null); }}><form onSubmit={saveFact}><div className="form-grid two"><label>분류<select name="category" defaultValue={editingFact?.category || 'experience'}>{categories.map((category) => <option value={category.value} key={category.value}>{category.label}</option>)}</select></label><label>확인 상태<select name="status" defaultValue={editingFact?.status || 'review'}><option value="review">검토 필요</option><option value="verified">확인 완료</option><option value="excluded">내보내기 제외</option></select></label></div><label>제목<input name="title" required defaultValue={editingFact?.title} placeholder="예: 프론트엔드 개발자 / Folio 프로젝트" /></label><div className="form-grid two"><label>소속·기관<input name="organization" defaultValue={editingFact?.organization} /></label><label>기간<input name="period" defaultValue={editingFact?.period} placeholder="2024.01 ~ 2025.06" /></label></div><label>업무·내용<textarea name="description" rows={4} defaultValue={editingFact?.description} /></label><label>성과·결과<textarea name="achievements" rows={3} defaultValue={editingFact?.achievements} placeholder="가능하면 검증 가능한 수치와 결과를 적으세요." /></label><label>기술·역량<input name="skills" defaultValue={editingFact?.skills.join(', ')} placeholder="React, TypeScript, 협업" /></label>{workspace.careerSources.length > 0 && <fieldset className="source-checks"><legend>근거 원본</legend>{workspace.careerSources.map((source) => <label key={source.id}><input type="checkbox" name="sourceIds" value={source.id} defaultChecked={editingFact?.sourceIds.includes(source.id)} />{source.name}</label>)}</fieldset>}<label className="sensitive-check"><input type="checkbox" name="sensitive" defaultChecked={editingFact?.sensitive} /> 개인정보 또는 외부 공유에 주의할 내용</label><div className="modal-actions"><button type="button" className="button ghost" onClick={() => setFactOpen(false)}>취소</button><button className="button primary">저장</button></div></form></Modal>}
-    {profileOpen && <Modal title="기본 프로필 편집" kicker="IDENTITY" onClose={() => setProfileOpen(false)}><form onSubmit={saveProfile}><div className="form-grid two"><label>이름<input name="name" defaultValue={workspace.profile.name} /></label><label>희망 직무<input name="role" defaultValue={workspace.profile.role} /></label><label>이메일<input name="email" type="email" defaultValue={workspace.profile.email} /></label><label>연락처<input name="phone" defaultValue={workspace.profile.phone} /></label></div><label>한 줄 소개<input name="target" defaultValue={workspace.profile.target} /></label><label>커리어 요약<textarea name="summary" rows={5} defaultValue={workspace.profile.summary} /></label><label>핵심 기술<input name="skills" defaultValue={workspace.profile.skills.join(', ')} placeholder="React, TypeScript, Java" /></label><label>거주 지역<input name="location" defaultValue={workspace.profile.location} /></label><div className="modal-actions"><button type="button" className="button ghost" onClick={() => setProfileOpen(false)}>취소</button><button className="button primary">저장</button></div></form></Modal>}
-  </>;
+      {grouped.some(g=>g.rows.length&&!g.none)&&(blanks>0?<section className="card ci-checklist">
+       <div className="ci-line"><h2>{only?'고른 기록의 빈칸':'항목별 빈칸'}</h2><strong>{blanks}칸</strong></div>
+       {incomplete.map(g=>{
+         const {row,field}=g.gaps[0]
+         return <button key={g.id} onClick={()=>setEditing({row,key:field.key,fromList:true})}>
+           <span>{g.title}</span><small>{field.label}{g.gaps.length>1?' 외':''}</small>
+           <b className="ci-amber">{g.gaps.length}칸</b><i className="ci-arrow"/>
+         </button>
+       })}
+       <p className="ci-note">작성한 기록에서 자주 쓰는 칸만 세요. 항목을 누르면 바로 채울 수 있어요.</p>
+      </section>:<p className="card ci-complete">{only?'고른':'입력한'} 기록에 빈칸이 없어요.</p>)}
+      {<button className="ci-source" onClick={()=>setPanel('source')}><Icon name="archive" size={16}/>이전 자료와 원문 보기</button>}
+     </div>
+    </aside>}
+    <div className="ci-main">
+     {!grouped.length&&<div className="card ci-empty">아직 고른 기록이 없어요.<button className="button" onClick={()=>setOnly(false)}>전체에서 고르기</button></div>}
+     {grouped.map(g=>{
+       const open=opened.includes(g.id)
+       const first=g.rows[0]
+       const summary=first&&[first.values.org,first.values.name].filter(Boolean).join(' · ')
+       return <section key={g.id} id={'ci-'+g.id} className={'card ci-group'+(open?' ci-open':'')}>
+        <div className="ci-group-top">
+          <button className="ci-group-label" aria-expanded={open} onClick={()=>jump(g.id)}>
+            <span className="ci-symbol"><Icon name={icons[g.id]} size={18}/></span>
+            <b>{g.title}</b>
+            {g.none?<small className="ci-count">없음</small>:<>{g.gaps.length>0&&<small className="ci-count ci-amber">빈칸 {g.gaps.length}개</small>}
+            {!open&&!plan&&<span className="ci-preview">{summary||(!g.rows.length?hints[g.id]:'이름 확인 필요')}{g.rows.length>1?' 외 '+(g.rows.length-1)+'건':''}</span>}</>}
+            <i className="ci-arrow"/>
+          </button>
+          {!only&&!g.none&&(g.id!=='basic'||(!first&&!starting))&&<button className="ci-add" aria-label={g.title+' 추가'} onClick={()=>edit(g.kinds[0])}><Icon name="plus" size={16}/>추가</button>}
+        </div>
+        {g.none&&open&&<div className="ci-empty">빈칸과 봇 미리보기에서 제외했어요. 기록 {g.rows.length}건은 그대로 남아 있어요.<button className="button small" onClick={()=>emptyGroup(g.id,true)}>다시 표시</button></div>}
+        {starting&&g.id==='basic'&&open&&<form className="ci-first" onSubmit={event=>{
+          event.preventDefault()
+          const name=firstName.trim()
+          if(name)save({...createEntry('basic'),values:{name}})
+        }}>
+         <label htmlFor="ci-first-name">한글 성명</label>
+         <div className="ci-line"><input id="ci-first-name" placeholder="이름 입력" autoComplete="off" value={firstName} onChange={e=>setFirstName(e.target.value)}/>
+         <button type="submit" className="button primary" disabled={!firstName.trim()}>저장</button></div>
+        </form>}
+        {!g.none&&open&&!first&&!(starting&&g.id==='basic')&&<p className="ci-empty">{hints[g.id]}</p>}
+        {!g.none&&first&&!only&&(plan||(open&&g.rows.length>1))&&<div className="ci-priority">
+          <b>먼저 넣을 순서</b>
+          {plan&&<label>{g.title} 최대 <input aria-label={g.title+' 개수 제한'} inputMode="numeric" placeholder="제한 없음" value={plan.caps[g.id]??''} onChange={e=>changeCap(g.id,e.target.value)}/>개</label>}
+        </div>}
+        {!g.none&&(open||plan)&&g.rows.map((r,i)=>{
+         const title=r.values.name||r.values.org||titles[r.kind]
+         const included=selected.includes(r)
+         const capped=!!plan?.caps[g.id]
+         return <article key={r.id} className={'ci-record'+(plan&&!included?' ci-skip':'')}>
+          <div className="ci-rec-head">
+            {(g.rows.length>1||plan)&&<span className="ci-rank" aria-label={i+1+'순위'}>{i+1}</span>}
+            {plan&&!only?<label className="ci-check"><input type="checkbox" aria-label={title+' 선택'} disabled={capped&&Number(plan.caps[g.id])===0} checked={included} onChange={()=>pick(r,g.id)}/>{title}</label>:
+             <span className="ci-rec-name">{g.id!=='basic'&&title}</span>}
+            {plan&&!only&&<small className="ci-picked">{included?'넣음':'이번에 안 넣음'}</small>}
+            {open&&!plan&&<span className={'ci-flag '+(needsReview(r)?'ci-amber':'')}>{r.private?'나만 보기':needsReview(r)?'확인 필요':r.checked.length?'확인함':''}</span>}
+            {!only&&g.rows.length>1&&<div className="ci-moves">
+             <button aria-label={title+' 위로'} aria-disabled={!i} onClick={()=>{if(i)move(r,g.rows[i-1])}}><i className="ci-arrow"/>위로</button>
+             <button aria-label={title+' 아래로'} aria-disabled={i===g.rows.length-1} onClick={()=>{if(i<g.rows.length-1)move(r,g.rows[i+1])}}><i className="ci-arrow"/>아래로</button>
+            </div>}
+            {open&&<button className="ci-edit" aria-label={title+' 수정'} onClick={()=>setEditing({row:r})}><Icon name="edit" size={14}/>수정</button>}
+          </div>
+          {open&&<RecordFields row={r} done={()=>persist({...state,entries:state.entries.map(x=>x===r?{...r,unmappedDone:true}:x)})} fmt={options.format} limit={options.limit} copy={copy} edit={key=>setEditing({row:r,key})}/>}
+        </article>})}
+        {!g.none&&g.id!=='basic'&&open&&!plan&&<div className="ci-other">
+         <button className="button small ci-none" title="기록을 보존하고 빈칸과 봇 응답에서 제외" onClick={()=>emptyGroup(g.id,false)}>이 항목은 없어요</button>
+         {g.kinds.length>1&&<button className="ci-link" onClick={()=>edit(g.kinds[1])}>+ {titles[g.kinds[1]]} 추가</button>}
+        </div>}
+       </section>
+     })}
+    </div>
+   </div>
+   {review&&<Confirm entries={state.entries} rows={review} save={confirm} close={()=>setReview(undefined)}/>}
+   {editing&&<Editor entries={state.entries} remove={()=>remove(editing.row)} initial={editing.row} sources={workspace.careerSources} fact={editing.fact} raw={editing.fact?undefined:original(editing.row)}
+     focusKey={editing.key} hasBasic={state.entries.some(x=>x.kind==='basic')} fresh={!state.entries.some(e=>e.id===editing.row.id)} close={()=>setEditing(undefined)} save={save}/>}
+   {panel==='bot'&&<Bot state={state} plan={plan} snapshot={snapshot} save={(grants,grantFor)=>{persist({...state,grants,grantFor},true);close()}} close={close}/>}
+   {panel==='company'&&<Companies state={state} applications={applications} begin={begin} close={close}/>}
+   {panel==='source'&&<Sources locked={career.busy||career.dirty} refresh={career.refreshSources} {...{workspace,mutate,snapshot,close}}/>}
+   {panel==='fallback'&&<Modal title="직접 복사해 주세요" kicker="클립보드를 사용할 수 없어요" compact onClose={close}><textarea aria-label="복사할 내용" readOnly onFocus={ev=>ev.target.select()} value={fallback}/></Modal>}
+   {notice&&<div className="toast show" role="status">{notice}</div>}
+ </div>
 }

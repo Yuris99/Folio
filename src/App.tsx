@@ -82,11 +82,11 @@ export default function App() {
   }
 
   const page = {
-    settings: <SettingsPage workspace={folio.workspace} mutate={folio.mutate} />,
+    settings: <SettingsPage onDeleteAccount={folio.deleteAccount} workspace={folio.workspace} mutate={folio.mutate} />,
     home: <HomePage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     applications: <ApplicationsPage leaveGuard={leaveGuard} writes={folio.applicationWrites} workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     calendar: <CalendarPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
-    career: <ProfilePage workspace={folio.workspace} mutate={folio.mutate} onDeleteAccount={folio.deleteAccount} />,
+    career: <ProfilePage workspace={folio.workspace} mutate={folio.mutate} leaveGuard={leaveGuard} owner={folio.user.id} />,
     imports: <ImportsPage mutate={folio.mutate} />,
     jobs: <JobsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     recommendations: <RecommendationsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,

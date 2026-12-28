@@ -1,4 +1,4 @@
-import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerFact, CareerSource, DiscoveredJob, DiscoveryStatus, Interview, Job, Profile, User, Workspace } from './types';
+import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerSource, DiscoveredJob, DiscoveryStatus, Interview, Job, User, Workspace } from './types';
 
 // 새 지원에서는 기존 공고의 마감과 URL을 유지하려고 두 필드를 생략할 수 있습니다.
 type CreateApplicationPayload = Omit<ApplicationPayload, 'url' | 'deadline'> & Partial<Pick<ApplicationPayload, 'url' | 'deadline'>>;
@@ -99,6 +99,9 @@ async function writeApplication<T extends Application | {application: Applicatio
 }
 
 export const api = {
+  career: () => request<import('./career/model').Snapshot>('/career-book'),
+  saveCareer: (owner:string, revision:string, book:import('./career/model').Saved, share=false, deleted:string[]=[]) =>
+    request<import('./career/model').Snapshot>('/career-book',json('PUT',{owner,revision,book,share,deleted})),
   savePreferences: (value: Workspace['preferences']) => request<Workspace['preferences']>('/preferences', json('PUT', value)),
   health: () => request<{ googleConfigured: boolean; demo: boolean }>('/health'),
   loginWithGoogle() {
@@ -136,12 +139,8 @@ export const api = {
   importCareerData: (payload: unknown) => request<{ workspace: Workspace; imported: { profileFields: number; profileItems: number; facts: number; skippedDuplicates: number } }>('/career-import', json('POST', payload)),
   importChatData: (payload: unknown) => request<{ workspace: Workspace; imported: { total: number; skippedDuplicates: number } }>('/chat-import', json('POST', payload)),
   deleteAccount: () => request<void>('/account', { method: 'DELETE' }),
-  updateProfile: (payload: Profile) => request<Profile>('/profile', json('PUT', payload)),
   createCareerSource: (payload: Pick<CareerSource, 'name' | 'type' | 'attachmentId' | 'rawText'>) => request<CareerSource>('/career-sources', json('POST', payload)),
   deleteCareerSource: (id: string) => request<void>(`/career-sources/${id}`, { method: 'DELETE' }),
-  createCareerFact: (payload: Omit<CareerFact, 'id' | 'createdAt' | 'updatedAt'>) => request<CareerFact>('/career-facts', json('POST', payload)),
-  updateCareerFact: (id: string, payload: Partial<CareerFact>) => request<CareerFact>(`/career-facts/${id}`, json('PATCH', payload)),
-  deleteCareerFact: (id: string) => request<void>(`/career-facts/${id}`, { method: 'DELETE' }),
   createJob: (payload: Omit<Job, 'id'>) => request<Job>('/jobs', json('POST', payload)),
   jobDeletion: (id: string) => request<{ version: string; company: string; role: string; interests: number; archived: number; postings: number; documents: number; notes: boolean; analysis: boolean }>(`/jobs/${id}/deletion`),
   deleteJob: (id: string, version: string) => request<void>(`/jobs/${id}`, json('DELETE', { version })),
