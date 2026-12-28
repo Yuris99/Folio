@@ -86,8 +86,9 @@ export function useFolio() {
   async function retryRefresh() {
     setRetrying(true);
     try {
-      await refresh();
+      const latest = await refresh();
       setSyncState('목록 갱신 완료');
+      return latest;
     } catch {
       setSyncState('목록을 불러오지 못했습니다.');
     } finally {

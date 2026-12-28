@@ -1,11 +1,103 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
-import { api } from '../api';
+import { createContext, useContext, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { Modal } from './Modal';
+import { usePendingAction } from '../hooks/usePendingAction';
+import { api, ApiError } from '../api';
 import { DateTimeInput } from './DateTimeInput';
 import { JobLinks } from './JobLinks';
 import { autoSaveLabel, useAutoSave } from '../hooks/useAutoSave';
 import type { Mutation } from '../hooks/useFolio';
-import type { Attachment, Job, JobSubpage } from '../types';
+import type { Attachment, Job, JobSubpage, Workspace } from '../types';
 import { dateLabel } from '../utils';
+
+export const RefreshJobList = createContext<() => Promise<Workspace | undefined>>(async () => undefined);
+
+export function JobDeleteDialog({ job, mutate, onClose, onDeleted }: {
+  job: Job; mutate: Mutation; onClose: () => void; onDeleted?: () => void;
+}) {
+  const [plan, setPlan] = useState<Awaited<ReturnType<typeof api.jobDeletion>>>();
+  const [error, setError] = useState('');
+  const deletion = usePendingAction();
+  const refreshJobs = useContext(RefreshJobList);
+  const dismissed = useRef(false);
+
+  function dismiss() {
+    dismissed.current = true;
+    onClose();
+  }
+
+  async function handleFailure(cause: unknown, sent: boolean) {
+    if (cause instanceof ApiError) {
+      // Both a missing job and the old server's missing route used NOT_FOUND.
+      if (cause.status === 404 && cause.message === 'API 경로를 찾을 수 없습니다.') {
+        setError('서버가 아직 업데이트되지 않았어요. 잠시 뒤 다시 시도하세요.');
+        return;
+      }
+      if (cause.status === 404 || (sent && (cause.status === 0 || cause.status === 408 || cause.status >= 500))) {
+        const latest = await refreshJobs().catch(() => undefined);
+        if (dismissed.current) return;
+        if (latest && !latest.jobs.some(item => item.id === job.id)) {
+          onClose();
+          onDeleted?.();
+          return;
+        }
+      }
+    }
+    setError(cause instanceof Error ? cause.message : '공고를 확인하지 못했습니다.');
+  }
+
+  useEffect(() => {
+    let active = true;
+    void api.jobDeletion(job.id).then(value => {
+      if (active) setPlan(value);
+    }, cause => { if (active) void handleFailure(cause, false); });
+    return () => { active = false; };
+  }, [job.id]);
+
+  async function remove() {
+    if (!plan) return;
+    try {
+      // Handle errors here after checking whether the server completed the deletion.
+      await mutate('공고 삭제', () => api.deleteJob(job.id, plan.version), { onError: () => {} });
+    } catch (cause) {
+      return handleFailure(cause, true);
+    }
+    onClose();
+    onDeleted?.();
+    if (plan.interests) {
+      void mutate('일정 동기화', async () => {
+        if (!(await api.calendarStatus()).connected) return;
+        const result = await api.syncGoogleCalendar();
+        if (result.failed) throw new Error('일부 일정을 정리하지 못했습니다.');
+      }, { refresh: false }).catch(() => undefined);
+    }
+  }
+
+  const records = plan && [
+    plan.interests && `관심 ${plan.interests}건`,
+    plan.archived && `보관된 지원 ${plan.archived}건`
+  ].filter(Boolean).join(' · ');
+  return createPortal(<Modal compact title="공고 삭제" kicker="공고보관함" onClose={deletion.pending ? undefined : dismiss}>
+    <div className="job-deletion">
+      <strong>{plan ? plan.company : job.company} · {plan ? plan.role : job.role}</strong>
+      {error ? <p role="alert">{error}</p> : !plan ? <p role="status">연결된 기록을 확인하고 있습니다.</p> : <>
+        <ul>
+          <li>삭제할 내용 · 공고 본문{plan.analysis && ', 기업 분석'}{plan.notes && ', 이전 공고 메모와 하위 페이지'}</li>
+          {records && <li>{records}에 남긴 메모와 전형 일정, 할 일까지 삭제합니다.</li>}
+          {plan.postings > 0 && <li>추천 공고 {plan.postings}건도 삭제합니다. 같은 공고가 다시 추천되지 않도록 삭제 기록을 남깁니다.</li>}
+          {plan.documents > 0 && <li>지원 문서 {plan.documents}건은 연결만 끊고 설정에 보관합니다.</li>}
+        </ul>
+        <p>별도로 등록한 면접 일정은 그대로 남습니다.{plan.interests > 0 && ' 연결된 Google Calendar에도 일정 변경을 반영합니다.'}</p>
+        <strong>삭제하면 되돌릴 수 없습니다.</strong>
+      </>}
+    </div>
+    <div className="modal-actions">
+      <button type="button" className="button" disabled={deletion.pending} onClick={dismiss}>{error ? '닫기' : '취소'}</button>
+      {plan && !error && <button type="button" className="button danger" disabled={deletion.pending} onClick={() => void deletion.run(remove)}>{deletion.pending ? '삭제 중…' : '삭제'}</button>}
+    </div>
+  </Modal>, document.body);
+}
+
 
 function StoredPages({ pages, files }: { pages: JobSubpage[]; files: Attachment[] }) {
   return <>{pages.map(page => <details key={page.id}>
@@ -18,6 +110,7 @@ function StoredPages({ pages, files }: { pages: JobSubpage[]; files: Attachment[
 }
 
 export function JobWorkspace({ job, attachments, mutate, onBack, onCreateApplication, creatingApplication, createApplicationLabel = '지원 건 만들기' }: { job: Job; attachments: Attachment[]; mutate: Mutation; onBack: () => void; onCreateApplication?: () => void; creatingApplication?: boolean; createApplicationLabel?: string }) {
+  const [deleting, setDeleting] = useState(false);
   const [attachmentIds, setAttachmentIds] = useState(job.attachmentIds || []);
   const linked = useRef(attachmentIds);
   useEffect(() => {
@@ -122,7 +215,11 @@ export function JobWorkspace({ job, attachments, mutate, onBack, onCreateApplica
   }
 
   return <div className="job-workspace">
-    <button className="text-button" onClick={onBack}>← 공고 목록</button>
+    <div className="section-head">
+      <button className="text-button" onClick={onBack}>← 공고 목록</button>
+      {!overviewEditing && <button className="button small danger" disabled={creatingApplication} onClick={() => setDeleting(true)}>삭제</button>}
+    </div>
+    {deleting && <JobDeleteDialog job={job} mutate={mutate} onClose={() => setDeleting(false)} onDeleted={onBack} />}
     <main className="job-page-editor">
       <div className="job-page-toolbar">
         <div><h1>{job.company} · {job.role}</h1><p>{job.alwaysOpen ? '상시 채용' : job.deadline ? dateLabel(job.deadline) + ' 마감' : '마감 미정'}</p></div>

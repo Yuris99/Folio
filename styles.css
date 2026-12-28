@@ -2038,7 +2038,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-strong); 
 .view-calendar .calendar-day.selected { background: var(--panel-hover); box-shadow: inset 0 0 0 2px var(--accent-strong); }
 .calendar-head > div { display: flex; align-items: center; gap: 10px; }
 .calendar-today { width: auto !important; height: 28px !important; padding: 0 10px !important; border: 1px solid var(--line) !important; border-radius: 14px !important; font-size: 11px !important; }
-.calendar-list-panel { padding: 18px; }
+.calendar-list-panel { display: block; padding: 18px; }
 .calendar-list-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding-bottom: 12px; }
 .calendar-list-head small { color: var(--accent-strong); font-size: 12px; letter-spacing: .12em; }
 .calendar-list-head h2 { margin: 3px 0 0; font-size: 18px; }
@@ -3629,3 +3629,20 @@ input, textarea, select { color: var(--text); }
 .watch-fold .watch-howto { margin-top: 10px; flex-wrap: wrap; }
 .watch-fold .watch-howto > div { flex: 1 1 280px; }
 @media (max-width: 600px) { .watch-fold .watch-howto > div { flex-basis: auto; } }
+
+.job-vault-card { position: relative; }
+.job-open { font: inherit; color: inherit; text-align: left; padding: 0; background: none; border: 0; }
+.job-open::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
+.job-vault-card .delete-job { position: relative; z-index: 1; margin-left: 6px; }
+.job-deletion { display: grid; gap: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.job-deletion ul { padding-left: 20px; margin: 0; }
+.job-deletion li + li { margin-top: 6px; }
+.job-deletion p { margin: 0; color: var(--muted); }
+.job-deletion strong:last-child, .job-deletion [role=alert] { color: var(--fail-text); }
+@media (min-width: 681px) {
+  .app-card-actions:has(.delete-job) { flex-wrap: wrap; }
+  .app-card-actions:has(.delete-job) select { order: -1; width: 100%; margin: 0; }
+}
+@media (max-width: 680px) {
+  .app-card-actions .delete-job, .job-vault-card .delete-job { min-height: 40px; }
+}

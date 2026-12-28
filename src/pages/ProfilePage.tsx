@@ -37,8 +37,7 @@ async function copyText(content: string) {
   textarea.remove();
 }
 
-function createMarkdown(workspace: Workspace, includeSensitive: boolean, includeReview: boolean) {
-  const facts = workspace.careerFacts.filter((fact) => fact.status === 'verified' || (includeReview && fact.status === 'review')).filter((fact) => includeSensitive || !fact.sensitive);
+function createMarkdown(workspace: Workspace, includeSensitive: boolean, facts: CareerFact[]) {
   const profile = workspace.profile;
   const lines = ['# 나의 커리어 데이터', '', '> 이 문서는 Folio에서 검증한 정보를 LLM에 전달하기 위한 자료입니다.', '', '## 기본 정보', `- 이름: ${profile.name || '미입력'}`, `- 희망 직무: ${profile.role || '미입력'}`];
   if (profile.target) lines.push(`- 한 줄 소개: ${profile.target}`);
@@ -80,10 +79,9 @@ function createMarkdown(workspace: Workspace, includeSensitive: boolean, include
   return lines.join('\n');
 }
 
-function createJson(workspace: Workspace, includeSensitive: boolean, includeReview: boolean) {
+function createJson(workspace: Workspace, includeSensitive: boolean, facts: CareerFact[]) {
   const source = workspace.profile;
   const profile = { name: source.name, englishName: source.englishName, role: source.role, target: source.target, summary: source.summary, location: source.location, skills: source.skills, links: { github: source.github, portfolio: source.portfolio, blog: source.blog, linkedin: source.linkedin }, educations: source.educations, experiences: source.experiences, projects: source.projects, certifications: source.certifications, languages: source.languages, awards: source.awards, activities: source.activities, militaryServices: source.militaryServices, ...(includeSensitive ? { email: source.email, phone: source.phone, birthDate: source.birthDate, address: source.address } : {}) };
-  const facts = workspace.careerFacts.filter((fact) => fact.status === 'verified' || (includeReview && fact.status === 'review')).filter((fact) => includeSensitive || !fact.sensitive);
   return JSON.stringify({ schemaVersion: 1, generatedAt: new Date().toISOString(), profile, facts: facts.map((fact) => ({ ...fact, sourceNames: fact.sourceIds.map((id) => workspace.careerSources.find((source) => source.id === id)?.name).filter(Boolean) })), instructions: ['등록된 사실만 사용', '정보가 없거나 충돌하면 질문', '수치와 날짜를 추측하지 않음'] }, null, 2);
 }
 
@@ -105,7 +103,6 @@ export function ProfilePage({ workspace, mutate, onDeleteAccount }: { workspace:
   const [notice, setNotice] = useState('');
   const verified = workspace.careerFacts.filter((fact) => fact.status === 'verified').length;
   const review = workspace.careerFacts.filter((fact) => fact.status === 'review').length;
-  const exportContent = useMemo(() => format === 'markdown' ? createMarkdown(workspace, includeSensitive, includeReview) : createJson(workspace, includeSensitive, includeReview), [workspace, includeSensitive, includeReview, format]);
   const conflictIds = useMemo(() => {
     const groups = new Map<string, CareerFact[]>();
     workspace.careerFacts.filter((fact) => fact.status !== 'excluded').forEach((fact) => { const key = `${fact.category}:${fact.title.replace(/\s/g, '').toLowerCase()}`; groups.set(key, [...(groups.get(key) || []), fact]); });
@@ -123,6 +120,13 @@ export function ProfilePage({ workspace, mutate, onDeleteAccount }: { workspace:
     { label:'병역',section:'militaryServices' as const,items:workspace.profile.militaryServices.map((x,index)=>({section:'militaryServices' as const,index,title:[x.branch,x.rank].filter(Boolean).join(' · '),meta:[x.role,[x.startDate,x.endDate].map(dateText).filter(Boolean).join(' ~ ')].filter(Boolean).join(' · '),detail:x.description,verified:x.verified})) }
   ];
   const selectedResumeGroup = resumeGroups.find((group) => group.label === resumeCategory) || resumeGroups[0];
+
+  const exportFacts = useMemo(() => workspace.careerFacts.filter((fact) => fact.status === 'verified' || (includeReview && fact.status === 'review')).filter((fact) => includeSensitive || !fact.sensitive)
+    .filter(fact => format === 'json' || categories.some(c => c.value !== 'profile' && c.value === fact.category)),
+    [workspace.careerFacts, includeReview, includeSensitive, format]);
+  const exportCount = resumeGroups.reduce((count, group) => count + group.items.length, exportFacts.length);
+  const exportContent = useMemo(() => format === 'markdown' ? createMarkdown(workspace, includeSensitive, exportFacts)
+    : createJson(workspace, includeSensitive, exportFacts), [workspace, includeSensitive, exportFacts, format]);
 
   function showNotice(message: string) { setNotice(message); window.setTimeout(() => setNotice(''), 2200); }
 
@@ -166,7 +170,7 @@ export function ProfilePage({ workspace, mutate, onDeleteAccount }: { workspace:
     setFactOpen(false); setEditingFact(null);
   }
 
-  async function setStatus(fact: CareerFact, status: CareerFactStatus) { if (status === 'verified' && fact.status === 'review') return promoteFact(fact); await mutate(status === 'verified' ? '정보 확인' : '정보 제외', () => api.updateCareerFact(fact.id, { status })); }
+  async function setStatus(fact: CareerFact, status: CareerFactStatus) { if (status === 'verified' && fact.status === 'review' && !fact.sensitive) return promoteFact(fact); await mutate(status === 'verified' ? '정보 확인' : '정보 제외', () => api.updateCareerFact(fact.id, { status })); }
   async function promoteFact(fact: CareerFact) {
     const suggested = fact.category === 'education' ? '학력' : fact.category === 'experience' ? '경력' : fact.category === 'project' ? '프로젝트' : fact.category === 'certification' ? '자격증' : fact.category === 'language' ? '어학' : fact.category === 'activity' ? '활동' : '';
     const target = window.prompt('정식 이력 분류: 학력, 경력, 프로젝트, 자격증, 어학, 수상, 활동, 병역', suggested); if (!target) return;
@@ -200,7 +204,7 @@ export function ProfilePage({ workspace, mutate, onDeleteAccount }: { workspace:
     <section className="vault-overview">
       <button className={tab === 'facts' ? 'active' : ''} onClick={() => setTab('facts')}><i>01</i><span><b>내 커리어</b><small>이력·프로젝트·활동</small></span></button>
       <button className={tab === 'sources' ? 'active' : ''} onClick={() => setTab('sources')}><i>02</i><span><b>자료 보관함</b><small>PDF·원본 {workspace.careerSources.length}개</small></span></button>
-      <button className={tab === 'export' ? 'active' : ''} onClick={() => setTab('export')}><i>03</i><span><b>AI용 내보내기</b><small>{verified ? `${verified}개 확인 완료` : '확인된 정보 없음'}</small></span></button>
+      <button className={tab === 'export' ? 'active' : ''} onClick={() => setTab('export')}><i>03</i><span><b>AI용 내보내기</b><small>{exportCount}개 포함</small></span></button>
     </section>
 
     {tab === 'sources' && <section className="vault-panel">
@@ -228,8 +232,8 @@ export function ProfilePage({ workspace, mutate, onDeleteAccount }: { workspace:
 
     {tab === 'export' && <section className="vault-panel export-panel">
       <div className="vault-panel-head"><div><h2>ChatGPT에 전달할 데이터를 만드세요</h2><p>자소서를 여기서 만들지 않습니다. 검증된 커리어 데이터를 복사해 원하는 채팅에서 사용하세요.</p></div></div>
-      <div className="export-layout"><aside className="export-settings"><h3>내보내기 설정</h3><label className="switch-row"><span><b>검토 중인 정보 포함</b><small>아직 확인하지 않은 내용도 포함합니다.</small></span><input type="checkbox" checked={includeReview} onChange={(event) => setIncludeReview(event.target.checked)} /></label><label className="switch-row"><span><b>개인정보 포함</b><small>연락처와 민감 표시 항목을 포함합니다.</small></span><input type="checkbox" checked={includeSensitive} onChange={(event) => setIncludeSensitive(event.target.checked)} /></label><div className="format-choice"><span>파일 형식</span><button className={format === 'markdown' ? 'active' : ''} onClick={() => setFormat('markdown')}>Markdown</button><button className={format === 'json' ? 'active' : ''} onClick={() => setFormat('json')}>JSON</button></div><div className="export-summary"><span>포함되는 정보</span><strong>{workspace.careerFacts.filter((fact) => fact.status === 'verified' || (includeReview && fact.status === 'review')).filter((fact) => includeSensitive || !fact.sensitive).length}개</strong><small>{includeSensitive ? '개인정보 포함' : '개인정보 제외'}</small></div></aside><div className="export-preview"><div className="preview-head"><div><span>미리보기</span><small>{format === 'markdown' ? 'ChatGPT에 바로 붙여넣기 좋음' : 'API와 자동화에 적합'}</small></div><div><button className="button small" onClick={() => downloadText(`folio-career-data.${format === 'markdown' ? 'md' : 'json'}`, exportContent, format === 'markdown' ? 'text/markdown' : 'application/json')}>파일 저장</button><button className="button primary small" onClick={() => void copyExport()}>전체 복사</button></div></div><pre>{exportContent}</pre></div></div>
-      {!verified && <aside className="vault-warning"><b>아직 확인 완료된 정보가 없습니다.</b><span>검토 단계에서 사실을 확인하면 안전한 기본 데이터에 포함됩니다.</span><button onClick={() => setTab('facts')}>지금 확인하기 →</button></aside>}
+      <div className="export-layout"><aside className="export-settings"><h3>내보내기 설정</h3><label className="switch-row"><span><b>검토 중인 정보 포함</b><small>아직 확인하지 않은 내용도 포함합니다.</small></span><input type="checkbox" checked={includeReview} onChange={(event) => setIncludeReview(event.target.checked)} /></label><label className="switch-row"><span><b>개인정보 포함</b><small>연락처와 민감 표시 항목을 포함합니다.</small></span><input type="checkbox" checked={includeSensitive} onChange={(event) => setIncludeSensitive(event.target.checked)} /></label><div className="format-choice"><span>파일 형식</span><button className={format === 'markdown' ? 'active' : ''} onClick={() => setFormat('markdown')}>Markdown</button><button className={format === 'json' ? 'active' : ''} onClick={() => setFormat('json')}>JSON</button></div><div className="export-summary"><span>포함되는 정보</span><strong>{exportCount}개</strong><small>{includeSensitive ? '개인정보 포함' : '개인정보 제외'}</small></div></aside><div className="export-preview"><div className="preview-head"><div><span>미리보기</span><small>{format === 'markdown' ? 'ChatGPT에 바로 붙여넣기 좋음' : 'API와 자동화에 적합'}</small></div><div><button className="button small" onClick={() => downloadText(`folio-career-data.${format === 'markdown' ? 'md' : 'json'}`, exportContent, format === 'markdown' ? 'text/markdown' : 'application/json')}>파일 저장</button><button className="button primary small" onClick={() => void copyExport()}>전체 복사</button></div></div><pre>{exportContent}</pre></div></div>
+      {!exportCount && <aside className="vault-warning"><b>포함된 이력과 검토함 항목이 없습니다.</b><span>커리어 기록이나 내보내기 설정을 확인하세요.</span><button onClick={() => setTab('facts')}>지금 확인하기 →</button></aside>}
     </section>}
 
     <section className="vault-data-management"><span>계정 데이터</span><div><button onClick={() => window.location.assign(api.exportUrl())}>전체 백업 JSON</button><button className="danger-text" onClick={() => void deleteAccount()}>계정 탈퇴</button></div></section>

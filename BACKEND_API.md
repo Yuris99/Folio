@@ -9,11 +9,14 @@
 | 추천 | GET discovery/status · POST discovery/postings, discovery/postings/:id/save, discovery/postings/:id/decision · PATCH/DELETE discovery/postings/:id |
 | 관심 기업 | POST watch-companies, watch-companies/seen, watch-companies/:id/checked · PATCH/DELETE watch-companies/:id |
 | 지원 | POST jobs, applications, applications/with-document-result, applications/:id/advance, applications/:id/restore · PATCH jobs/:id, applications/:id · DELETE applications/:id (보관) |
+| 공고 삭제 | GET jobs/:id/deletion · DELETE jobs/:id |
 | 면접과 일정 | POST interviews, calendar/sync, calendar/disconnect · PATCH/DELETE interviews/:id · GET calendar/status, calendar/connect |
 | 경력 | POST career-stories, career-sources, career-facts · DELETE career-sources/:id · PATCH/DELETE career-facts/:id |
 | 첨부 | POST files · GET/PATCH/DELETE files/:id |
 | 가져오기 | POST chat-import, career-import |
 | AI 연결 | GET/POST ai-keys · DELETE ai-keys/:id · POST mcp |
+
+공고 삭제는 로그인한 사용자만 할 수 있습니다. `GET jobs/:id/deletion`에서 삭제 대상과 `version`을 받은 뒤 확인창에서 동의하면 `DELETE jobs/:id`에 JSON 본문 `{"version":"…"}`을 보냅니다. 진행 중인 지원, 첨부 자료, 모호한 연결, 확인 뒤 변경된 기록이 있으면 409로 중단합니다. 성공하면 공고와 해당 관심·보관 지원, ID로 연결된 추천을 함께 지우고 204를 반환합니다. 기존 문서와 별도 면접은 보존합니다. 추천을 직접 다시 추가하는 화면만 `POST discovery/postings`에 `manualRestore: true`를 보냅니다. MCP에는 이 옵션이 적용되지 않습니다.
 
 새 지원과 전형 목록은 `POST applications` 한 번에 저장합니다. 지원서 초안은 기존 `memo`에 보관합니다. 이 경로는 `documentResult`에 `합격`, `불합격` 또는 빈 문자열도 받지만, 구형 서버는 서류 결과를 무시합니다.
 

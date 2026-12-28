@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Celebrations } from './components/Celebration';
+import { RefreshJobList } from './components/JobWorkspace';
 import { Modal } from './components/Modal';
 import { Layout } from './components/Layout';
 import { useFolio } from './hooks/useFolio';
@@ -27,8 +28,14 @@ function viewFromUrl(): View {
 
 export default function App() {
   const folio = useFolio();
+  async function refreshJobs() {
+    // Another tab may have changed accounts while the deletion dialog was open.
+    if ((await api.session()).id === folio.user?.id) return folio.retryRefresh();
+  }
   const [view, setView] = useState<View>(viewFromUrl);
+  const leaveGuard = useRef<(() => boolean) | null>(null);
   const navigate = useCallback((next: View, params?: Record<string, string>) => {
+    if (leaveGuard.current && !leaveGuard.current()) return;
     setView(next);
     const url = new URL(window.location.href);
     if (next === 'home') url.searchParams.delete('view'); else url.searchParams.set('view', next);
@@ -43,6 +50,7 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
+      if (leaveGuard.current && !leaveGuard.current()) return;
       const next = viewFromUrl();
       const url = new URL(window.location.href);
       const old = url.searchParams.get('view');
@@ -76,7 +84,7 @@ export default function App() {
   const page = {
     settings: <SettingsPage workspace={folio.workspace} mutate={folio.mutate} />,
     home: <HomePage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
-    applications: <ApplicationsPage writes={folio.applicationWrites} workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
+    applications: <ApplicationsPage leaveGuard={leaveGuard} writes={folio.applicationWrites} workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     calendar: <CalendarPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     career: <ProfilePage workspace={folio.workspace} mutate={folio.mutate} onDeleteAccount={folio.deleteAccount} />,
     imports: <ImportsPage mutate={folio.mutate} />,
@@ -86,12 +94,12 @@ export default function App() {
     interviews: <InterviewsPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />
   }[view];
 
-  return <Layout view={view} navigate={navigate} user={folio.user} workspace={folio.workspace} syncState={folio.syncState} error={folio.error} onLogout={() => void folio.logout()}>
+  return <Layout view={view} navigate={navigate} user={folio.user} workspace={folio.workspace} syncState={folio.syncState} error={folio.error} onLogout={() => { if (!leaveGuard.current || leaveGuard.current()) void folio.logout(); }}>
     {view !== 'applications' && !folio.refreshFailed && !folio.logoutMessage && folio.applicationWrites.message && <div className="toast show application-save-notice" role="status">
       <span>지원 기록 · {folio.applicationWrites.message}</span>
       <button type="button" onClick={folio.applicationWrites.clearCheck}>닫기</button>
     </div>}
-    {page}
+    <RefreshJobList.Provider value={refreshJobs}>{page}</RefreshJobList.Provider>
     <Celebrations workspace={folio.workspace} userId={folio.user.id} />
     {(folio.refreshFailed === 'conflict' || folio.refreshFailed === 'unknown') && <Modal title="최신 목록을 불러오지 못했습니다" kicker="FOLIO" compact onClose={folio.dismissRefresh}>
       <p role="alert">{folio.refreshFailed === 'unknown' ? '응답이 끊겨 저장 여부를 확인할 수 없습니다.' : '지원 기록이 바뀌어 이번 요청을 중단했습니다.'} 입력한 내용은 그대로 두고 목록만 다시 불러올 수 있습니다.</p>
