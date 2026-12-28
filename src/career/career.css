@@ -1,0 +1,266 @@
+/* Folio의 공통 색·글꼴·버튼을 사용한다. */
+body:has(.ci) {overflow-x:clip}
+.ci { --ci-pad:22px; overflow-wrap:anywhere; }
+.ci :where(p,h2,h3,fieldset,label) { margin:0 }
+.ci :where(button:not(.button,.modal-close)) { cursor:pointer; color:inherit; font:inherit; background:transparent; border:0; padding:0 }
+.ci button:disabled {cursor:default}
+.ci .ci-line, .ci .ci-actions,.ci .ci-rec-head,.ci .ci-group-top,.ci .ci-other,.ci .ci-foot,.ci .ci-picking,.ci .ci-check,.ci .ci-limit,.ci .ci-plan {display:flex;align-items:center;gap:10px;min-width:0}
+.ci .ci-head .ci-line {gap:12px}
+.ci .ci-head {align-items:center}
+.ci .ci-note.ci-migration {margin:0 0 16px;color:var(--muted)}
+
+.ci .ci-layout {display:grid;grid-template-columns:minmax(0,1fr) 308px;gap:20px;align-items:start}
+.ci .ci-main,.ci .ci-tools {display:grid;gap:14px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.ci .ci-side {grid-column:2;grid-row:1;position:sticky;top:74px;min-width:0}
+.ci .ci-side h2 {font-size:17px;font-weight:700;margin:0;line-height:1.4}
+.ci .ci-tools .card {padding:20px;min-width:0}
+.ci .ci-tool-toggle {display:none}
+.ci .ci-setting,.ci .ci-limit {margin-top:18px;font-size:14px;font-weight:600;color:var(--text-2)}
+.ci .ci-formats {display:grid;grid-template-columns:.93fr 1.1fr 1fr;margin-top:8px}
+.ci .ci-formats button {border:1px solid var(--line-strong);font-size:13px;min-height:37px;background:var(--panel);font-weight:550;color:var(--muted)}
+.ci .ci-formats button+button {margin-left:-1px}
+.ci .ci-formats button:first-child {border-radius:7px 0 0 7px}
+.ci .ci-formats button:last-child {border-radius:0 7px 7px 0}
+.ci .ci-formats button[aria-pressed=true] {background:var(--accent-soft);border-color:var(--accent);color:var(--accent-text);position:relative;font-weight:700}
+.ci .ci-limit {justify-content:space-between;margin-bottom:10px}
+.ci .ci-limit input {margin:0 6px 0 0;text-align:right;padding:5px 9px;width:92px;font-size:15px;font-weight:650}
+.ci .ci-limit input::placeholder {font-size:13px}
+.ci .ci-note,.ci .ci-fine {font-size:13px;color:var(--muted);line-height:1.55;margin:0;word-break:keep-all}
+.ci .ci-checklist .ci-line {justify-content:space-between;margin-bottom:12px}
+.ci .ci-checklist strong {font-size:16px;color:var(--accent-text)}
+.ci .ci-checklist button,.ci .ci-plan {display:flex;align-items:center;justify-content:space-between;width:100%;font-size:14px;color:var(--text-2);min-height:35px;text-align:left;font-weight:550}
+.ci .ci-checklist button {min-height:42px;gap:10px}
+.ci .ci-checklist small {margin-left:auto;font-size:13px;color:var(--muted)}
+.ci .ci-checklist button .ci-arrow,.ci .ci-plan .ci-arrow {width:7px;height:7px;margin:0 3px 0 0;transform:rotate(-45deg)}
+.ci .ci-complete {color:var(--pass-text);font-size:14px;font-weight:600;line-height:1.5}
+.ci .ci-checklist b,.ci .ci-flag,.ci .ci-count {font-size:12.5px;font-weight:550;color:var(--muted);white-space:nowrap}
+.ci .ci-checklist .ci-amber,.ci .ci-amber {color:var(--warning-text);font-weight:650}
+.ci .ci-checklist .ci-note {border-top:1px solid var(--line);margin-top:10px;padding-top:14px}
+.ci .ci-source,.ci .ci-add,.ci .ci-edit {display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;font-size:13.5px;color:var(--muted);white-space:nowrap;font-weight:550}
+.ci .ci-add {color:var(--accent-text);padding-left:14px;border-left:1px solid var(--line);margin-left:16px;min-height:24px}
+.ci .ci-group {padding:0;scroll-margin-top:76px}
+.ci .ci-group-top {padding:0 var(--ci-pad);gap:0}
+.ci .ci-group-label {display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:66px;text-align:left}
+.ci .ci-symbol {display:grid;place-items:center;background:var(--panel-2);width:32px;height:32px;border-radius:9px;flex:none;color:var(--muted)}
+.ci .ci-open .ci-symbol {color:var(--accent-text);background:var(--accent-soft)}
+.ci .ci-group-label b {font-size:17px;white-space:nowrap;letter-spacing:-.02em}
+.ci .ci-count {border-radius:5px;background:var(--panel-2);padding:1px 7px;line-height:1.7}
+.ci .ci-count.ci-amber {background:var(--warning-soft)}
+.ci .ci-preview {margin-left:auto;color:var(--muted);white-space:nowrap;font-size:14px;overflow:hidden;text-overflow:ellipsis;max-width:50%}
+.ci .ci-arrow {display:inline-block;flex:none;width:8px;height:8px;border:solid var(--muted);border-width:0 1.75px 1.75px 0;transform:translateY(-2px) rotate(45deg);margin:0 3px 0 auto}
+.ci .ci-preview+.ci-arrow {margin-left:8px}
+.ci [aria-expanded=true]>.ci-arrow {transform:translateY(2px) rotate(225deg)}
+.ci .ci-record {margin:0 var(--ci-pad);border-top:1px solid var(--line);padding:10px 0}
+.ci .ci-record:last-child {padding-bottom:20px}
+.ci .ci-rec-head {min-height:30px;font-size:13px}
+.ci .ci-rec-name {font-size:13px;font-weight:600;color:var(--muted)}
+.ci .ci-rec-name:empty {display:none}
+.ci .ci-flag:not(.ci-amber) {color:var(--pass-text)}
+.ci .ci-flag::before {content:"";background:currentColor;display:inline-block;width:6px;height:6px;border-radius:50%;margin:0 6px 2px 0}
+.ci .ci-edit {margin-left:auto;font-size:13px;min-height:30px}
+.ci .ci-grid,.ci .ci-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 36px;margin-top:9px}
+.ci .ci-grid {row-gap:14px}
+.ci .ci-cell {display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:1px}
+.ci .ci-cell-title {display:flex;align-items:center;gap:7px;color:var(--muted);font-size:13px;line-height:1.55;font-weight:520}
+.ci .ci-cell-title span,.ci .ci-cell-title small {font-size:12.5px}
+.ci .ci-cell-title small {color:var(--warning-text)}
+.ci .ci-value {white-space:pre-wrap;line-height:1.5;font-weight:600;color:var(--text);font-size:15px}
+.ci .ci-copy {margin-left:auto;font-size:12.5px;font-weight:550;color:var(--accent-text);border:1px solid var(--line);background:var(--panel);border-radius:6px;min-width:46px;height:29px;flex:none}
+.ci .ci-copy:disabled {background:var(--panel-2);color:var(--faint)}
+.ci .ci-wide {grid-column:1/-1}
+.ci .ci-wide .ci-value {font-weight:470}
+.ci .ci-missing,.ci .ci-link,.ci .ci-other button,.ci .ci-reason button {color:var(--accent-text);font-size:13px;text-align:left;min-height:29px;font-weight:550}
+.ci .ci-missing,.ci .ci-reason {color:var(--warning-text)}
+.ci .ci-reason {font-size:13px}
+.ci .ci-red,.ci .ci-foot strong {color:var(--fail-text);font-size:13px;font-weight:650}
+.ci .ci-texts {display:grid;gap:5px;margin-top:16px;grid-template-columns:minmax(0,1fr)}
+.ci .ci-texts .ci-cell {padding:12px 14px;background:var(--panel-2);border-radius:8px}
+.ci .ci-texts .ci-best {background:color-mix(in srgb,var(--accent-soft) 60%,var(--panel))}
+.ci .ci-best b {color:var(--accent-text);font-size:12px}
+.ci .ci-rest {font-size:13px;color:var(--muted);padding:5px 0}
+.ci summary {cursor:pointer;min-height:27px;align-content:center}
+.ci .ci-other {justify-content:space-between;margin:0 var(--ci-pad);padding:0 0 12px}
+.ci .ci-other .ci-none {background:var(--panel);border:1px solid var(--line-strong);border-radius:8px;color:var(--text-2);font-weight:550;font-size:13px;min-height:36px;padding:6px 12px}
+.ci .ci-empty {display:flex;align-items:center;gap:14px;justify-content:space-between;padding:12px var(--ci-pad) 20px;color:var(--muted);font-size:14px}
+.ci .ci-empty p {margin:0}
+.ci .ci-picking {background:var(--accent-soft);border:1px solid var(--accent-line);padding:14px 20px;border-radius:12px;margin-bottom:18px;justify-content:space-between}
+.ci .ci-picking {position:sticky;top:56px;z-index:10;background:color-mix(in srgb,var(--accent-soft) 90%,var(--panel));box-shadow:0 0 0 5px var(--bg)}
+.ci .ci-picking+.ci-layout .ci-side {top:152px;max-height:calc(100dvh - 170px);overflow-y:auto}
+.ci .ci-picking+.ci-layout .ci-group {scroll-margin-top:166px}
+.ci .ci-picking strong {font-size:17px;color:var(--accent-text)}
+.ci .ci-picking p {margin:0;font-size:13px;color:var(--text-2)}
+.ci .ci-check {margin:0;font-size:13px;gap:7px;cursor:pointer;font-weight:540;line-height:1.55;color:var(--text-2)}
+.ci .ci-check input[type=checkbox] {margin:0;padding:0;width:16px;height:16px;flex:none}
+.ci .ci-rec-head .ci-check {font-size:15px;font-weight:650}
+.ci .ci-plan {border:1px solid var(--line);border-radius:10px;padding:13px 15px;gap:8px;margin-top:10px}
+.ci .ci-plan b {font-size:15px}
+.ci .ci-plan small {display:block;margin-top:3px}
+.ci .ci-plan span {display:flex;align-items:center;gap:10px;color:var(--accent-text);white-space:nowrap}
+.ci .ci-companies form {padding:0}
+.ci .ci-companies p {word-break:keep-all;line-height:1.6}
+.ci.ci-starting {max-width:860px;margin:0 auto}
+.ci.ci-starting .ci-layout {grid-template-columns:minmax(0,1fr)}
+.ci.ci-starting .ci-open:first-child {border-color:var(--accent-line)}
+.ci .ci-first {margin:0 var(--ci-pad);padding:17px 0 22px;border-top:1px solid var(--line)}
+.ci .ci-first label {display:block;color:var(--text-2);font-size:14px;font-weight:600;margin:0 0 7px}
+.ci .ci-first input {min-width:0;flex:1;max-width:410px;margin:0;height:42px;font-size:16px}
+.ci .ci-first .button {min-height:42px;min-width:80px}
+.ci .ci-first .button:disabled {opacity:.65}
+.ci .ci-form {margin-top:16px}
+.ci .ci-form p {color:var(--muted);margin:10px 0;font-size:14px}
+.ci .ci-form h3 {font-size:17px;margin:18px 0 10px}
+.ci .ci-form small {font-size:12px;font-weight:500;color:var(--muted)}
+.ci .ci-form pre {white-space:pre-wrap;word-break:break-all;font-size:13px}
+.ci .ci-fields {gap:14px 18px;margin:16px 0}
+.ci .ci-input .ci-line {justify-content:space-between}
+.ci .ci-input label,.ci .ci-category {font-size:14px;color:var(--text);margin:0;font-weight:600}
+.ci .ci-category {display:block;margin-top:16px}
+.ci .ci-form .ci-check {font-weight:470;color:var(--muted);font-size:13px}
+.ci .ci-form .ci-check:has(input:checked) {color:var(--accent-text)}
+.ci .ci-form textarea {min-height:68px;resize:vertical}
+.ci .ci-form .ci-confirm {font-size:15px;color:var(--text);font-weight:650;margin-top:20px}
+.ci .ci-form .ci-progress {margin-top:6px}
+.ci .ci-input input:disabled {opacity:.65;background:var(--panel-2)}
+.ci .ci-extra {padding:10px 0;border-top:1px solid var(--line)}
+.ci .ci-extra summary {font-weight:600;font-size:14px}
+.ci .ci-foot {margin-top:20px;justify-content:flex-end;position:sticky;bottom:-1px;padding:12px 0;background:var(--panel);border-top:1px solid var(--line)}
+.ci .ci-foot strong {margin-right:auto}
+.ci .ci-private {border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:18px 0}
+.ci .ci-private legend {font-size:14px;font-weight:650}
+.ci .ci-private .ci-check {font-size:14px;margin:5px 0}
+.ci .ci-private .ci-check:last-of-type {border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.ci .ci-private p,.ci .ci-form .ci-fine {font-size:13px;margin-bottom:0}
+.ci .toast.show {z-index:1100;font-size:14px;max-width:calc(100vw - 32px)}
+@media(hover:hover){
+ .ci .ci-plan:hover,.ci .ci-other .ci-none:hover,.ci .ci-copy:not(:disabled):hover,.ci .ci-formats button:not([aria-pressed=true]):hover {background:var(--accent-soft);border-color:var(--accent-line)}
+ .ci :is(.ci-checklist button,.ci-group-label,.ci-link,.ci-source,.ci-other button,.ci-edit,.ci-add):hover {color:var(--accent-text)}
+}
+@media(max-height:820px){.ci .ci-side {position:static}}
+@media(max-width:1100px){
+ .ci .ci-layout {grid-template-columns:minmax(0,1fr);gap:12px}
+ .ci .ci-side {position:static;grid-column:auto}
+ .ci .ci-picking+.ci-layout .ci-side {max-height:none}
+ .ci .ci-tool-toggle {display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:48px;padding:0 16px;width:100%;font-weight:620;font-size:14px}
+ .ci .ci-tool-toggle span {margin-left:auto;color:var(--accent-text);font-size:13px}
+ .ci .ci-tool-toggle i {margin-left:6px}
+ .ci .ci-tools {display:none}
+ .ci .ci-show .ci-tools {display:grid;margin-top:8px;gap:8px}
+ .ci .ci-show .ci-checklist h2 {display:block;font-size:15px}
+ .ci .ci-show .ci-tools .card {padding:14px 16px}
+ .ci .ci-show .ci-tools .card:first-child h2 {display:none}
+ .ci .ci-setting {margin-top:0}
+}
+@media(max-width:760px){
+ .ci {--ci-pad:15px;padding-bottom:30px}
+ .ci .ci-head,.ci .ci-picking {flex-direction:column;align-items:stretch;gap:14px;margin-bottom:14px}
+ .ci .ci-head h1 {font-size:25px}
+ .ci .ci-head p:not(.eyebrow) {margin-top:5px;font-size:14px}
+ .ci .ci-actions {gap:8px}
+ .ci .ci-actions .button {flex:1;padding:0 9px;min-height:40px;font-size:13.5px}
+ .ci .ci-picking {padding:10px 14px;gap:6px}
+ .ci .ci-picking strong {font-size:15px}
+ .ci .ci-picking p {font-size:12px}
+ .ci .ci-picking+.ci-layout .ci-group {scroll-margin-top:210px}
+ .ci .ci-grid,.ci .ci-fields {grid-template-columns:minmax(0,1fr);gap:12px}
+ .ci .ci-main {gap:10px}
+ .ci .ci-group-label {min-height:58px;gap:8px}
+ .ci .ci-group-label b {font-size:16px}
+ .ci .ci-preview {display:none}
+ .ci .ci-symbol {height:29px;width:29px}
+ .ci .ci-add {font-size:13px;margin-left:12px;padding-left:10px;gap:2px;min-height:32px}
+ .ci .ci-group .ci-count {font-size:12px;padding-inline:6px}
+ .ci .ci-cell {gap:0}
+ .ci .ci-copy {height:33px;min-width:50px}
+ .ci .ci-cell-title {font-size:13px}
+ .ci .ci-grid {margin-top:6px;gap:9px}
+ .ci .ci-empty {flex-wrap:wrap;gap:8px;padding-bottom:12px}
+ .ci .ci-form input:not([type=checkbox]),.ci .ci-form select,.ci .ci-form textarea {font-size:16px}
+ .ci .ci-input label.ci-check,.ci .ci-other button {min-height:36px}
+ .ci .ci-form .ci-foot {flex-wrap:wrap}
+ .ci .ci-foot strong {flex-basis:100%}
+ .ci .ci-foot .button {flex:1}
+}
+@media(max-width:365px){.ci .ci-actions .icon {display:none}.ci .ci-actions .button {font-size:12px}.ci .ci-group-label {gap:5px}.ci .ci-add {padding-left:4px;margin-left:5px}}
+
+.ci .ci-rec-head .ci-check {min-width:0}
+.ci .ci-group-label:hover .ci-symbol {color:var(--accent-text)}
+.ci .ci-other {padding-bottom:16px}
+.ci .ci-form .ci-foot {z-index:2}
+.ci .ci-form .ci-input .ci-check:has(input:disabled) input {display:none}
+.ci .ci-form .ci-input .ci-check:has(input:disabled) {color:var(--faint)}
+.ci .ci-button-help {font-size:13px;}
+@media(max-width:760px) {
+  .ci .ci-preview+.ci-arrow {margin-left:auto}
+  .ci .ci-actions {width:100%}
+  .ci .ci-cell-title {line-height:1.3}
+  .ci .ci-cell .ci-line {gap:8px}
+  .ci .ci-cell .ci-value {max-width:calc(100% - 58px)}
+  .ci .ci-grid {row-gap:12px}
+  .ci .ci-card .ci-value {font-size:15px}
+  .ci .ci-group {scroll-margin-top:66px}
+  .ci .ci-tool-toggle {min-height:46px}
+}
+
+.ci .ci-sync {font-size:12px;color:var(--muted)}
+.ci .ci-priority,.ci .ci-priority label,.ci .ci-moves,.ci .ci-moves button,.ci .ci-document {display:flex;align-items:center;gap:8px}
+.ci .ci-priority {margin:0 var(--ci-pad);padding:12px 0;justify-content:space-between;border-top:1px solid var(--line);font-size:14px;color:var(--text-2)}
+.ci .ci-priority label {margin:0;font-size:13px;color:var(--muted)}
+.ci .ci-priority input {text-align:right;font-size:15px;width:90px;height:36px;margin:0;padding:6px 10px}
+.ci .ci-priority input::placeholder {font-size:13px}
+.ci .ci-rank {display:grid;place-items:center;min-width:26px;height:26px;padding:0 5px;border-radius:8px;background:var(--accent-soft);color:var(--accent-text);font-weight:700}
+.ci .ci-rec-name,.ci .ci-rec-head .ci-check {font-size:15px;font-weight:650;color:var(--text)}
+.ci .ci-picked {font-size:12px;font-weight:600;color:var(--pass-text);white-space:nowrap}
+.ci .ci-skip .ci-check,.ci .ci-skip .ci-picked,.ci .ci-skip .ci-rank {color:var(--muted)}
+.ci .ci-skip .ci-rank {background:var(--panel-2)}
+.ci .ci-moves {margin-left:auto;gap:5px}
+.ci .ci-moves button {justify-content:center;min-height:34px;border:1px solid var(--line-strong);border-radius:7px;font-size:13px;white-space:nowrap;padding:0 10px}
+.ci .ci-moves button:not([aria-disabled="true"]):hover,.ci .ci-moves button:focus-visible {background:var(--accent-soft);color:var(--accent-text);border-color:var(--accent)}
+.ci .ci-moves button[aria-disabled="true"] {color:var(--faint);border-color:var(--line);background:var(--panel-2)}
+.ci .ci-moves .ci-arrow {margin:0;width:7px;height:7px}
+.ci .ci-moves button:first-child i {transform:translateY(2px) rotate(225deg)}
+.ci .ci-moves+.ci-edit {margin-left:4px}
+.ci .ci-document {justify-content:space-between;flex-wrap:wrap;padding:13px 0;border-top:1px solid var(--line);font-size:14px}
+.ci .ci-review,.ci .ci-problem {padding:14px var(--ci-pad);margin-bottom:16px}
+.ci .ci-review summary {color:var(--accent-text);font-weight:600}
+.ci .ci-raw,.ci .ci-problem {background:var(--warning-soft);padding:14px;border-radius:8px}
+.ci .ci-problem {position:sticky;top:63px;z-index:20;max-height:58vh;overflow:auto;font-size:14px}
+.ci .ci-problem strong {color:var(--warning-text)}
+.ci .ci-problem .ci-actions {margin-top:10px;flex-wrap:wrap}
+.ci .ci-problem pre,.ci .ci-raw p {white-space:pre-wrap;word-break:break-all}
+.ci .ci-problem section {min-width:0}
+.ci .ci-private .ci-actions {flex-wrap:wrap}
+.ci .ci-review p {margin:0;flex:1;min-width:100px;white-space:pre-wrap}
+.ci .ci-document .button {flex:none}
+@media(max-width:760px){
+ .ci .ci-priority {flex-wrap:wrap;font-size:13px}
+ .ci .ci-priority label {gap:4px;font-size:12px}
+ .ci .ci-priority input {width:78px;font-size:16px;padding:4px 8px;height:40px}
+ .ci .ci-rec-head {flex-wrap:wrap;gap:8px}
+ .ci .ci-rec-head .ci-check,.ci .ci-rec-name:not(:empty) {flex:1 1 50%;min-width:0}
+ .ci .ci-rec-head .ci-check {min-height:36px}
+ .ci .ci-rec-head:has(.ci-moves) .ci-edit {margin-left:auto}
+ .ci .ci-picked {margin-left:auto}
+ .ci .ci-moves {margin:0 0 0 auto;flex:0 0 68%;justify-content:flex-end}
+ .ci .ci-rec-head:has(.ci-edit) .ci-moves {margin:0;justify-content:flex-start}
+ .ci .ci-moves button {min-height:42px;padding:0 14px}
+}
+@media(max-height:650px){.ci .ci-picking{position:static}}
+@media(max-width:760px){
+ .ci .ci-review .ci-document {align-items:flex-start;flex-direction:column}
+ .ci .ci-actions .button {white-space:normal}
+ .ci .ci-check input[type=checkbox] {width:20px;height:20px}
+ .ci .ci-private .ci-actions .button {flex:1 0 auto}
+}
+
+.ci .ci-migration {margin:0 0 16px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+.ci .ci-migration p {margin:0}
+.ci .ci-foot .ci-danger {margin-right:auto;color:var(--fail-text);background:var(--fail-soft)}
+.ci .ci-summary {margin:14px 0;padding:14px;background:var(--panel-2);border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+.ci .ci-summary dl {margin:8px 0 0}
+.ci .ci-summary dl div {display:grid;grid-template-columns:minmax(72px,25%) 1fr;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:14px}
+.ci .ci-summary dt {color:var(--muted)}
+.ci .ci-summary dd {min-width:0;margin:0;white-space:pre-wrap}
+.ci .ci-unmapped {margin:0 0 14px;color:var(--warning-text)}
+.ci .ci-unmapped pre {white-space:pre-wrap;overflow-wrap:anywhere}
+.ci .ci-review,.ci .ci-form,.ci .ci-problem {overflow-wrap:anywhere}
+.ci .ci-review .ci-actions {margin-top:10px;flex-wrap:wrap}

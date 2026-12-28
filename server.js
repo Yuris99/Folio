@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { Readable } = require('stream');
 const { isDeepStrictEqual } = require('node:util');
 const { pipeline } = require('node:stream/promises');
+const career = require('./lib/career');
 const discovery = require('./lib/job-discovery');
 const watch = require('./lib/watch-companies');
 const { createMcp, kstToday } = require('./lib/folio-mcp');
@@ -105,7 +106,7 @@ function defaultWorkspace(name = '사용자', email = '') {
   };
 }
 function careerFact(category,title,organization='',period='',description='',achievements='',skills=[]) {
-  return {id:uid(),category,title:String(title||'').trim(),organization:String(organization||'').trim(),period:String(period||'').trim(),description:String(description||'').trim(),achievements:String(achievements||'').trim(),skills:(skills||[]).filter(Boolean),sourceIds:[],status:'verified',sensitive:false,createdAt:now(),updatedAt:now()};
+  return {id:uid(),category,title:String(title||'').trim(),organization:String(organization||'').trim(),period:String(period||'').trim(),description:String(description||'').trim(),achievements:String(achievements||'').trim(),skills:(skills||[]).filter(Boolean),sourceIds:[],status:'review',sensitive:false,createdAt:now(),updatedAt:now()};
 }
 function ensureCareerVault(workspace) {
   if(workspace.careerVaultVersion===1&&Array.isArray(workspace.careerSources)&&Array.isArray(workspace.careerFacts))return false;
@@ -549,7 +550,7 @@ function aiKeyAuth(req) {
     if(hits.length>=AI_KEY_LIMIT.max)return {error:[429,'요청이 너무 많습니다. 1분 뒤에 다시 시도해 주세요.','RATE_LIMITED']};
     hits.push(current);aiKeyHits.set(key.id,hits);
     if(!key.lastUsedAt||current-Date.parse(key.lastUsedAt)>60_000){saveUser(user,{aiKeys:user.aiKeys.map(item=>item===key?{...key,lastUsedAt:now()}:item)});}
-    return {user};
+    return {user,keyId:key.id};
   }
   return {error:[401,'AI 연결 키가 올바르지 않습니다. Folio의 AI 연결 화면에서 새 키를 만들어 주세요.','INVALID_AI_KEY']};
 }
@@ -578,7 +579,7 @@ async function mcpEndpoint(req,res) {
   if(req.method!=='POST'){res.writeHead(405,{Allow:'POST'});return res.end();}
   const auth=aiKeyAuth(req);
   if(!auth.user){const [status,message,code]=auth.error||[401,'Authorization: Bearer <AI 연결 키> 헤더가 필요합니다.','MISSING_AI_KEY'];return send(res,status,{jsonrpc:'2.0',id:null,error:{code:-32001,message}},status===401?{'WWW-Authenticate':'Bearer realm="Folio"'}:{});}
-  return mcp.handle(req,res,auth.user,send);
+  return mcp.handle(req,res,auth.user,send,auth.keyId);
 }
 
 // Finish the current process step in one go: passed moves on to the next step, failed closes the application.
@@ -761,6 +762,40 @@ async function handleApi(req,res,url) {
     saveUser(user,{workspace:w});
   };
   if(migrated && reading)saveWorkspace();
+  if(route==='/api/v1/career-book' && (reading||method==='PUT')){
+    const current=career.snapshot(w,user);
+    if(reading)return send(res,200,{data:current},{'Cache-Control':'no-store'});
+    if(payload?.owner!==user.id)return fail(res,403,'로그인한 계정이 바뀌었습니다.','ACCOUNT_CHANGED');
+    if(payload.revision!==current.revision)return fail(res,409,'다른 창에서 자료가 바뀌었습니다. 내 초안과 최신 자료를 비교하세요.','CAREER_CONFLICT');
+    const blocked=[];
+    if(!career.prepare(payload.book,current.book,w,payload.deleted,blocked))return fail(res,400,'입력한 기록과 연결한 지원을 확인하세요.','INVALID_CAREER');
+    const next=payload.book;
+    // A normal edit cannot extend or revive permission for private columns.
+    next.until=current.book.until;
+    if(payload.share===true){
+      if(next.grants.length){
+        const {keyId,applicationId}=next.grantFor||{};
+        if(blocked.includes(applicationId)||current.book.plans.some(p=>p.id===applicationId)&&!w.applications.some(a=>a.id===applicationId)){
+          return fail(res,409,'다른 창에서 보관한 지원이라 바꿀 수 없어요.','CAREER_CONFLICT');
+        }
+        if(typeof keyId!=='string'||!keyId||!user.aiKeys?.some(key=>key.id===keyId)||
+           (applicationId!==''&&(!w.applications.some(a=>a.id===applicationId)||!next.plans.some(p=>p.id===applicationId)))){
+          return fail(res,400,'허용할 연결 키와 지원을 다시 확인해 주세요.','INVALID_GRANT');
+        }
+        next.grantFor={keyId,applicationId};
+        next.until=Date.now()+3600000;
+      }else{delete next.grantFor;next.until=0;}
+    }else if(!isDeepStrictEqual(next.grants,current.book.grants)||!isDeepStrictEqual(next.grantFor,current.book.grantFor)){
+      return fail(res,400,'봇에게 보일 정보에서 직접 변경해 주세요.','INVALID_GRANT');
+    }
+    w.careerBook=next;
+    career.remember(w,user);
+    w.careerRevision=uid();
+    saveWorkspace();
+    const result=career.snapshot(w,user);
+    if(blocked.length)result.blockedPlans=blocked;
+    return ok(res,result);
+  }
   if(method==='GET'&&route==='/api/v1/bootstrap'){
     // Keep the historical auto-completion view without rewriting the original records.
     const applications = applicationsForRead(w);
@@ -864,9 +899,12 @@ async function handleApi(req,res,url) {
     for(const key of [...listKeys,'careerFacts'])if(payload[key]!==undefined&&!Array.isArray(payload[key]))return fail(res,400,`${key}는 배열이어야 합니다.`,'INVALID_IMPORT_LIST');
     const cleanText=(value,max=10000)=>String(value??'').trim().slice(0,max);
     const profileKeys=['name','englishName','role','target','summary','email','phone','birthDate','location','address','github','portfolio','blog','linkedin'];
+    if(w.careerBook&&!w.careerOrigin)career.remember(w,user);
+    const incoming=Object.fromEntries(profileKeys.map(k=>[k,cleanText(payload.profile?.[k])]));
     let profileFields=0,profileItems=0,skippedDuplicates=0;
-    for(const key of profileKeys){const value=cleanText(payload.profile?.[key]);if(value&&!w.profile[key]){w.profile[key]=value;profileFields++;}}
+    for(const key of profileKeys){const value=incoming[key];if(value&&!w.profile[key]){w.profile[key]=value;profileFields++;}}
     const incomingSkills=Array.isArray(payload.profile?.skills)?payload.profile.skills.map(x=>cleanText(x,100)).filter(Boolean):[];
+    if(incomingSkills.length&&!w.profile.skills)w.profile.skills=[];
     const knownSkills=new Set((w.profile.skills||[]).map(x=>String(x).toLowerCase()));
     for(const skill of incomingSkills)if(!knownSkills.has(skill.toLowerCase())){w.profile.skills.push(skill);knownSkills.add(skill.toLowerCase());profileFields++;}
     const identityKeys={educations:['school','major','startDate'],experiences:['company','position','startDate'],projects:['name','organization','startDate'],certifications:['name','issuer','acquiredDate'],languages:['name','level','score'],awards:['name','issuer','date'],activities:['name','organization','startDate'],militaryServices:['branch','role','startDate']};
@@ -878,21 +916,19 @@ async function handleApi(req,res,url) {
     }
     const source={id:uid(),name:`AI 채팅 가져오기 ${new Date().toISOString().slice(0,10)}`,type:'career-note',status:'review',createdAt:now()};
     const suppliedFacts=Array.isArray(payload.careerFacts)?payload.careerFacts.filter(x=>x&&typeof x==='object'&&!Array.isArray(x)):[];
-    const derived=[];
-    if(!suppliedFacts.length){
-      for(const item of payload.educations||[])if(item?.school)derived.push({category:'education',title:item.school,organization:item.school,period:[item.startDate,item.endDate].filter(Boolean).join(' ~ '),description:[item.major,item.degree,item.status,item.description].filter(Boolean).join(' · ')});
-      for(const item of payload.experiences||[])if(item?.company||item?.position)derived.push({category:'experience',title:item.position||item.company,organization:item.company,period:[item.startDate,item.endDate].filter(Boolean).join(' ~ '),description:[item.department,item.employmentType,item.description].filter(Boolean).join(' · '),achievements:item.achievements});
-      for(const item of payload.projects||[])if(item?.name)derived.push({category:'project',title:item.name,organization:item.organization,period:[item.startDate,item.endDate].filter(Boolean).join(' ~ '),description:[item.role,item.description,item.url].filter(Boolean).join(' · '),achievements:item.achievements,skills:cleanText(item.tech).split(',').map(x=>x.trim()).filter(Boolean)});
-      for(const item of payload.certifications||[])if(item?.name)derived.push({category:'certification',title:item.name,organization:item.issuer,period:item.acquiredDate});
-      for(const item of payload.languages||[])if(item?.name)derived.push({category:'language',title:item.name,period:item.acquiredDate,description:[item.level,item.score].filter(Boolean).join(' · ')});
-      for(const item of payload.awards||[])if(item?.name)derived.push({category:'activity',title:item.name,organization:item.issuer,period:item.date,description:item.description});
-    }
-    const candidates=suppliedFacts.length?suppliedFacts:derived;
+    const candidates=suppliedFacts.length?suppliedFacts:career.profileFacts(payload);
     const knownFacts=new Set(w.careerFacts.filter(x=>x.status!=='excluded').map(x=>`${x.category}|${String(x.title).trim().toLowerCase()}|${String(x.organization).trim().toLowerCase()}|${String(x.period).trim().toLowerCase()}`));
     const facts=[];
     for(const raw of candidates){const fact=normalizeCareerFact(raw,source.id);if(!fact.title.trim())continue;const key=`${fact.category}|${fact.title.toLowerCase()}|${fact.organization.toLowerCase()}|${fact.period.toLowerCase()}`;if(knownFacts.has(key)){skippedDuplicates++;continue;}knownFacts.add(key);facts.push(fact);}
+    // Retain the original generated facts for older clients without asking twice.
+    if(!suppliedFacts.length)for(const fact of facts)fact.fromProfile=true;
     if(facts.length){w.careerSources.unshift(source);w.careerFacts.unshift(...facts);}
-    saveWorkspace();return ok(res,{workspace:w,imported:{profileFields,profileItems,facts:facts.length,skippedDuplicates}});
+    if(w.careerBook){
+      career.importChanges(w,user,incoming);
+      w.careerRevision=uid();
+    }
+    const represented=career.represented(w);
+    saveWorkspace();return ok(res,{workspace:w,imported:{profileFields,profileItems,facts:facts.filter(f=>!represented.has(f.id)).length,skippedDuplicates}});
   }
   if(method==='POST'&&route==='/api/v1/workspace/reset'){
     saveUser(user,{botToken:undefined,aiKeys:undefined,workspace:defaultWorkspace(user.name,user.email)});
@@ -915,6 +951,11 @@ async function handleApi(req,res,url) {
     saveWorkspace();
     return ok(res,w.preferences);
   }
+  if(w.careerBook&&((method==='PUT'&&route==='/api/v1/profile')||(method==='POST'&&route==='/api/v1/career-stories')||
+    (method==='POST'&&route==='/api/v1/career-facts'&&payload.status==='verified')||
+    (['PATCH','DELETE'].includes(method)&&route.startsWith('/api/v1/career-facts/')))){
+    return fail(res,409,'내 정보 화면이 바뀌었습니다. 쓰던 글을 먼저 복사한 뒤 새로고침해 주세요.','CAREER_UPDATED');
+  }
   if(method==='PUT'&&route==='/api/v1/profile'){w.profile={...w.profile,...payload};saveWorkspace();return ok(res,w.profile);}
   if(method==='POST'&&route==='/api/v1/career-stories'){const item={...payload,id:uid(),createdAt:now()};w.stories.unshift(item);saveWorkspace();return ok(res,item,201);}
   if(method==='POST'&&route==='/api/v1/career-sources'){
@@ -928,8 +969,12 @@ async function handleApi(req,res,url) {
   const sourceMatch=route.match(/^\/api\/v1\/career-sources\/([^/]+)$/);
   if(sourceMatch&&method==='DELETE'){
     const index=w.careerSources.findIndex(x=>x.id===sourceMatch[1]);if(index<0)return fail(res,404,'원본을 찾을 수 없습니다.','NOT_FOUND');
-    const [source]=w.careerSources.splice(index,1);w.careerFacts=w.careerFacts.filter(f=>!f.sourceIds.includes(source.id));
-    const fileIndex=source.attachmentId ? (w.attachments||[]).findIndex(x=>x.id===source.attachmentId) : -1;
+    const [source]=w.careerSources.splice(index,1);
+    for(const row of [...w.careerFacts,...(w.careerBook?.entries||[])]){
+      if(Array.isArray(row.sourceIds))row.sourceIds=row.sourceIds.filter(id=>id!==source.id);
+    }
+    const shared=w.careerSources.some(s=>s.attachmentId===source.attachmentId);
+    const fileIndex=source.attachmentId&&!shared ? (w.attachments||[]).findIndex(x=>x.id===source.attachmentId) : -1;
     const [file]=fileIndex>=0 ? w.attachments.splice(fileIndex,1) : [];
     saveWorkspace();
     if(file)persist(()=>fs.rmSync(path.join(DATA_DIR,'uploads',user.id,file.storageName),{force:true}));
@@ -992,6 +1037,7 @@ async function handleApi(req,res,url) {
     w.jobs = w.jobs.filter(j => j !== job);
     if (active.length) w.applications = w.applications.filter(a => a.jobId !== job.id);
     w.archivedApplications = w.archivedApplications.filter(a => a.jobId !== job.id);
+    career.retire(w,applicationIds);
     saveWorkspace();
     res.writeHead(204); return res.end();
   }
@@ -1129,7 +1175,7 @@ async function handleApi(req,res,url) {
       });
     }
     for(const key of ['careerLevel','compensationLevel','passLevel','workLevel'])if(payload[key]!==undefined)payload[key]=Math.min(5,Math.max(0,Math.round(Number(payload[key])||0)));for(const [key,min,max] of [['applicationFitScore',0,25],['compensationScore',0,15],['companyScore',0,5],['locationScore',0,10],['processScore',0,10],['priorityAdjustment',-10,10]])if(payload[key]!==undefined)payload[key]=Math.min(max,Math.max(min,Number(payload[key])||0));for(const key of ['careerGrade','expectedGrade'])if(payload[key]!==undefined&&!['S','A','B','C','D'].includes(payload[key]))payload[key]=undefined;if(payload.documentResult!==undefined&&!['합격','불합격'].includes(payload.documentResult))payload.documentResult='';Object.assign(item,payload,{updatedAt:now()});const job=w.jobs.find(j=>j.id===item.jobId);if(job){for(const key of ['company','role','location','deadline','alwaysOpen','url','notionUrl'])if(payload[key]!==undefined)job[key]=payload[key];if(job.alwaysOpen)job.deadline='';}saveWorkspace(item);return ok(res,item);}
-  if(match&&method==='DELETE'){const index=w.applications.findIndex(x=>x.id===match[1]);if(index<0)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.applications.splice(index,1);w.archivedApplications.unshift({...item,archivedAt:now()});saveWorkspace();res.writeHead(204);return res.end();}
+  if(match&&method==='DELETE'){const index=w.applications.findIndex(x=>x.id===match[1]);if(index<0)return fail(res,404,'지원 기록을 찾을 수 없습니다.','NOT_FOUND');const [item]=w.applications.splice(index,1);w.archivedApplications.unshift({...item,archivedAt:now()});career.retire(w,new Set([item.id]));saveWorkspace();res.writeHead(204);return res.end();}
   return fail(res,404,'API 경로를 찾을 수 없습니다.','NOT_FOUND');
 }
 

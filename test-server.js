@@ -533,7 +533,8 @@ async function checkApplicationReads(callTool, cookie, userId) {
     const career=await callTool('folio_get_career');
     assert.equal('phone' in career.structuredContent.profile,false,'contact details stay out by default');
     assert.equal(career.structuredContent.waitingForReview,1);
-    assert.deepEqual(career.structuredContent.verifiedFacts.map(f=>f.title),['Folio','React 제품 개발']);
+    assert.deepEqual(career.structuredContent.verifiedFacts,[],'legacy queue flags alone are not per-field confirmation');
+    assert.ok([manualFact,verifiedFact].every(f=>f.data.data.status==='verified'));
 
     const samples = {activities:[{name:'가상 활동',verified:true,phone:'hidden',attachmentIds:['hidden']},
       {name:'hidden',verified:false},{name:'hidden'}],projects:[{name:'가상 과제',verified:true,tech:'JS, TS'}],
@@ -544,7 +545,9 @@ async function checkApplicationReads(callTool, cookie, userId) {
     await json('/api/v1/profile',{method:'PUT',body:JSON.stringify(samples)},cookie);
     const beforeRead=(await json('/api/v1/bootstrap',{},cookie)).data.data;
     const read=(await callTool('folio_get_career')).structuredContent;
-    assert.equal(read.verifiedFacts.length,10);
+    assert.equal(read.verifiedFacts.length,7);
+    assert.doesNotMatch(JSON.stringify(read),/가상 보직/);
+    assert.doesNotMatch(JSON.stringify((await callTool('folio_get_career',{includeContact:true})).structuredContent),/가상 보직|hidden|credentialId/);
     assert.deepEqual(read.verifiedFacts.find(f=>f.title==='가상 과제').skills,['JS','TS']);
     assert.doesNotMatch(JSON.stringify(read),/hidden|credentialId|attachmentIds/);
     const afterRead=(await json('/api/v1/bootstrap',{},cookie)).data.data;
@@ -556,7 +559,7 @@ async function checkApplicationReads(callTool, cookie, userId) {
     const certification=importedCert.data.data.workspace.careerFacts.find(f=>f.title==='가상 수료증');
     await json('/api/v1/career-facts/'+certification.id,{method:'PATCH',body:JSON.stringify({status:'verified'})},cookie);
     const importedRead=(await callTool('folio_get_career')).structuredContent;
-    assert.ok(importedRead.verifiedFacts.some(f=>f.title==='가상 수료증'));
+    assert.ok(!importedRead.verifiedFacts.some(f=>f.title==='가상 수료증'),'imported facts need an explicit field review');
     assert.doesNotMatch(JSON.stringify(importedRead),/private-number/);
     const privateFact=await json('/api/v1/career-facts',{method:'POST',body:JSON.stringify({
       title:'가상 학교', category:'education', sensitive:true, status:'excluded'

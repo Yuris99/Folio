@@ -4,7 +4,7 @@ import { api } from '../api';
 import { PageHead } from '../components/Common';
 import type { Workspace } from '../types';
 
-export function SettingsPage({ workspace, mutate }: { workspace: Workspace; mutate: Mutation }) {
+export function SettingsPage({ workspace, mutate, onDeleteAccount }: { workspace: Workspace; mutate: Mutation; onDeleteAccount: () => Promise<void> }) {
   const [form, setForm] = useState(workspace.preferences);
   const [busy, setBusy] = useState(false);
   const changed = form.scoring !== workspace.preferences.scoring || form.stages !== workspace.preferences.stages;
@@ -30,7 +30,7 @@ export function SettingsPage({ workspace, mutate }: { workspace: Workspace; muta
     </section>
     <section className="card folio-settings">
       <h2>전체 내보내기</h2>
-      <p>이전 메모와 상담, 지원 문서, 할 일도 포함됩니다. 첨부는 목록만 들어갑니다.</p>
+      <p>커리어 순서와 지원별 선택, 이전 메모와 상담, 지원 문서, 할 일도 포함됩니다. 첨부는 목록만 들어갑니다.</p>
       <a className="button" href={api.exportUrl()} download>JSON 저장</a>
     </section>
     <section className="card folio-settings">
@@ -71,5 +71,16 @@ export function SettingsPage({ workspace, mutate }: { workspace: Workspace; muta
         </details>;
       })}
     </section>}
+    <section className="card folio-settings">
+      <h2>계정 탈퇴</h2>
+      <p>계정과 첨부를 포함한 모든 자료를 삭제합니다. 복구할 수 없습니다.</p>
+      <button type="button" className="button danger-text" disabled={busy} onClick={async () => {
+        if (window.prompt('계정과 모든 데이터를 삭제합니다. 계속하려면 “탈퇴”를 입력하세요.') !== '탈퇴') return;
+        setBusy(true);
+        try { await onDeleteAccount(); }
+        catch (error) { window.alert(error instanceof Error ? error.message : '탈퇴하지 못했습니다.'); }
+        finally { setBusy(false); }
+      }}>계정 탈퇴</button>
+    </section>
   </>;
 }
