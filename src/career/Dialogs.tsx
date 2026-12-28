@@ -179,11 +179,31 @@ export function duplicate(entries:Entry[],row:Entry){
   return !!title&&entries.some(e=>e.id!==row.id&&(key(e.values.name)===title||key(e.values.org)===title))
 }
 
+// 이전 검토함의 기간은 자유 입력이다. 어느 쪽 날짜인지 모르는 단일 값은 추측하지 않는다.
+function periodRange(period:string){
+  function date(s:string){
+    const m=/^(\d{4})([./-])(\d{1,2})(?:\2(\d{1,2}))?$/.exec(s.trim())
+    if(!m)return
+    const value=m[1]+'-'+m[3].padStart(2,'0')+(m[4]?'-'+m[4].padStart(2,'0'):'')
+    return validDate(value)?value:undefined
+  }
+  const parts=period.split(/[~～–—]|\s+-\s+/)
+  if(parts.length!==2)return
+  const start=date(parts[0])
+  const end=/^(현재|재직\s*중|진행\s*중)$/.test(parts[1].trim())?'진행 중':date(parts[1])
+  if(!start||!end)return
+  const precision=Math.min(start.length,end.length)
+  if(end==='진행 중'||start.slice(0,precision)<=end.slice(0,precision))return {start,end}
+}
+
 export function proposal(f:CareerFact,sources:CareerSource[]):Entry{
   const kind:Kind=f.category==='education'?'school':f.category==='project'?'project':f.category==='activity'?'activity':
     f.category==='certification'?'certificate':f.category==='language'?'language':'work'
   const values:Entry['values']={name:f.title,org:f.organization||'',long:f.description||''}
-  if(f.period)values.evidence='이전 기간 · '+f.period
+  if(f.period){
+    values.evidence='이전 기간 · '+f.period
+    if(['education','experience','project','activity'].includes(f.category))Object.assign(values,periodRange(f.period))
+  }
   if(f.achievements&&['work','activity','project'].includes(kind))values.result=f.achievements
   if(f.skills?.length){
     const skills=f.skills.join(', ')
@@ -200,21 +220,32 @@ export function reviewFields(row:Entry){
 }
 
 export function Confirm({entries,rows,save,close}:{entries:Entry[];rows:Entry[];save:(rows:Entry[])=>void}&Close){
-  const [skip,setSkip]=useState(()=>rows.filter((r,i)=>r.factId&&duplicate([...entries,...rows.slice(0,i)],r)).map(r=>r.id))
+  const existing=new Set(entries.map(e=>e.id))
+  const fresh=rows.filter(r=>!existing.has(r.id))
+  const duplicates=new Set(fresh.filter((r,i)=>duplicate([...entries,...fresh.slice(0,i)],r)).map(r=>r.id))
+  const [skip,setSkip]=useState(()=>[...duplicates])
+  const pending=(r:Entry)=>reviewFields(r).filter(f=>!r.checked.includes(f.key))
   const reviewed=rows.filter(r=>!skip.includes(r.id))
-  const count=reviewed.reduce((n,r)=>n+reviewFields(r).filter(f=>!r.checked.includes(f.key)).length,0)
+  const count=reviewed.reduce((n,r)=>n+pending(r).length,0)
   return <Modal kicker="봇에게 보일 정보" title="내용 보고 한 번에 확인" onClose={close}>
-    <div className="ci-form">
-      <p>아래에서 선택한 내용만 확인한 것으로 저장해요. 연락처·주소·병역·생년월일·자격 번호는 제외했어요. 설명에 개인정보가 있으면 먼저 수정해 주세요.</p>
-      {rows.map((r,i)=><div key={r.id} className="ci-summary">
-        <label className="ci-check"><input type="checkbox" checked={!skip.includes(r.id)} onChange={ev=>setSkip(ev.target.checked?skip.filter(id=>id!==r.id):[...skip,r.id])}/>
-          <b>{r.factId?'이전 검토함 · '+(r.values.name||titles[r.kind]):'기본정보'}</b>
-        </label>
-        {r.factId&&duplicate([...entries,...rows.slice(0,i)],r)&&<p>같은 이름이 이미 있어요. 고르면 별도 기록으로 추가됩니다.</p>}
-        <dl>{reviewFields(r).filter(f=>!r.checked.includes(f.key)).map(f=><div key={f.key}><dt>{f.label}</dt><dd>{r.values[f.key]}</dd></div>)}</dl>
-      </div>)}
+    <div className="ci-form ci-bulk">
+      <p>체크한 기록의 아래 내용만 확인해요. 체크를 빼면 나중에 다시 볼 수 있어요.</p>
+      <p className="ci-fine">연락처·주소·병역·생년월일·자격 번호와 나만 보는 칸은 제외했어요. 설명에 개인정보가 있으면 먼저 수정해 주세요.</p>
+      {groups.map(g=>{
+        const items=rows.filter(r=>g.kinds.includes(r.kind))
+        return items.length>0&&<section key={g.id}>
+          <h3>{g.title} · {items.length}건</h3>
+          {items.map(r=><div key={r.id} className="ci-summary">
+            <label className="ci-check"><input type="checkbox" checked={!skip.includes(r.id)} onChange={ev=>setSkip(ev.target.checked?skip.filter(id=>id!==r.id):[...skip,r.id])}/>
+              <b>{!existing.has(r.id)&&'이전 검토함 · '}{r.values.name||r.values.org||titles[r.kind]}</b>
+            </label>
+            {duplicates.has(r.id)&&<p>같은 이름이 이미 있어요. 고르면 별도 기록으로 추가됩니다.</p>}
+            <dl>{pending(r).map(f=><div key={f.key}><dt>{f.label}</dt><dd>{r.values[f.key]}</dd></div>)}</dl>
+          </div>)}
+        </section>
+      })}
       <div className="ci-foot"><button className="button" onClick={close}>취소</button>
-        <button className="button primary" disabled={!count} onClick={()=>save(reviewed.map(r=>({...r,checked:[...new Set([...r.checked,...reviewFields(r).map(f=>f.key)])]})))}>{count}칸 확인하고 저장</button>
+        <button className="button primary" disabled={!count} onClick={()=>save(reviewed.map(r=>({...r,checked:[...r.checked,...pending(r).map(f=>f.key)]})))}>{count}칸 확인하고 저장</button>
       </div>
     </div>
   </Modal>

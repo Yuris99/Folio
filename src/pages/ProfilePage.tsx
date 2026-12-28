@@ -6,7 +6,7 @@ import { Sources } from '../career/Sources'
 import { Icon, type IconName } from '../components/Icon'
 import { Modal } from '../components/Modal'
 import { Bot, Companies, Editor, Confirm, Comparison, reviewFields, proposal, duplicate } from '../career/Dialogs'
-import { dateText, fields, fmtLabels, groupOf, groups, emptyFields, recommend, lengthOf, ordered, chosen, sensitiveTitles, type Plan, titles, type Entry, type Format, type Group, type Kind, type Saved } from '../career/model'
+import { dateText, fields, fmtLabels, groupOf, groups, emptyFields, recommend, lengthOf, ordered, chosen, publicRecord, type Plan, titles, type Entry, type Format, type Group, type Kind, type Saved } from '../career/model'
 import '../career/career.css'
 
 const icons:Record<Group,IconName>={basic:'user',school:'bookmark',work:'briefcase',project:'archive',activity:'calendar',award:'star',certificate:'link',essay:'message'}
@@ -107,17 +107,17 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
  const waiting=unlinked.filter(f=>f.status==='review'&&!snapshot.represented?.includes(f.id))
  const previous=unlinked.filter(f=>f.status==='verified')
  const basic=state.entries.find(e=>e.kind==='basic')
- const needsBasic=basic&&reviewFields(basic).some(f=>!basic.checked.includes(f.key))
- const hidden=sensitiveTitles(snapshot.facts)
- const eligible=previous.filter(f=>!f.sensitive&&!hidden.has(f.title)&&!!f.title?.trim()&&f.title.trim()!=='확인 필요')
- function inspect(){
-   const rows=eligible.map(f=>proposal(f,workspace.careerSources))
-   if(needsBasic)rows.unshift(basic)
-   setReview(rows)
- }
+ const visible=publicRecord(snapshot.facts)
+ const pending=chosen(state).filter(visible).filter(r=>reviewFields(r).some(f=>!r.checked.includes(f.key)))
+ const eligible=previous.filter(f=>f.title?.trim()&&f.title.trim()!=='확인 필요')
+   .map(f=>proposal(f,workspace.careerSources)).filter(visible)
+   .filter(r=>!state.none.includes(groupOf(r.kind).id))
+ const reviewCount=pending.length+eligible.length
  function confirm(rows:Entry[]){
-   const fresh=rows.filter(r=>r.factId)
-   const entries=state.entries.map(e=>rows.find(r=>r.id===e.id)||e).concat(fresh)
+   const existing=new Set(state.entries.map(e=>e.id))
+   const fresh=rows.filter(r=>!existing.has(r.id))
+   const updates=new Map(rows.map(r=>[r.id,r.checked]))
+   const entries=state.entries.map(e=>updates.has(e.id)?{...e,checked:updates.get(e.id)!}:e).concat(fresh)
    const plans=state.plans.map(p=>applications.some(a=>a.id===p.id)||p.id.startsWith('manual-')
      ?{...p,order:[...p.order,...fresh.map(r=>r.id)]}:p)
    persist({...state,entries,plans,none:state.none.filter(id=>!fresh.some(r=>groupOf(r.kind).id===id))})
@@ -252,9 +252,9 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
      <button className="button primary" onClick={()=>setPanel('company')}><Icon name="briefcase" size={17}/>{plan?'회사 바꾸기':'회사별로 고르기'}</button>
      </>}
    </div></div>
-   {!plan&&(needsBasic||eligible.length>0)&&<div className="ci-line ci-migration">
-     <p>{needsBasic?'기본정보를 확인하면 봇이 다시 읽어요.':'이전 검토함의 내용은 직접 확인한 뒤 봇이 읽어요.'}</p>
-     <button className="button small" onClick={inspect}>내용 보고 한 번에 확인</button>
+   {!plan&&reviewCount>0&&<div className="ci-line ci-migration">
+     <p>확인할 기록 {reviewCount}건 · 내용을 확인하면 봇이 다시 읽어요.</p>
+     <button className="button small" disabled={career.dirty||career.busy} onClick={()=>setReview([...pending,...eligible])}>내용 보고 한 번에 확인</button>
    </div>}
    {!blocked&&!!snapshot.blockedPlans?.length&&<p role="alert" className="ci-raw">{archivedNotice} 다른 기록은 그대로 저장했어요.</p>}
    {snapshot.legacyChanged&&<p className="ci-raw">이전 버전에서 바뀐 자료가 있어요. 추가되거나 달라진 내용은 확인이 필요한 후보로 옮겼어요. 기존 기록은 그대로 남아요.</p>}

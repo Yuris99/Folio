@@ -116,17 +116,27 @@ export function chosen(book:Saved,plan?:Plan) {
 
 export const sensitiveTitles=(facts:CareerFact[])=>new Set(facts.filter(f=>f.sensitive&&f.title).map(f=>f.title))
 
+// 확인창과 봇 미리보기에서 같은 공개 제한을 적용한다.
+export function publicRecord(facts:CareerFact[]) {
+  const hidden=sensitiveTitles(facts)
+  const linked=new Map(facts.map(f=>[f.id,f]))
+  return (row:Entry)=>{
+    const fact=row.factId?linked.get(row.factId):undefined
+    return !row.private&&!hidden.has(row.values.name)&&
+      !(['school','work'].includes(row.kind)&&hidden.has(row.values.org))&&
+      (!row.factId||!!fact&&!fact.sensitive&&fact.status!=='excluded')
+  }
+}
+
 // 먼저 개수 제한을 적용한다. 공개할 수 없는 기록이 있어도 다른 기록을 대신 보내지 않는다.
 export function publish(book:Saved,plan?:Plan,allow:Grant[]=[],facts:CareerFact[]=[]) {
-  const hidden=sensitiveTitles(facts)
+  const visible=publicRecord(facts)
   const position=new Map<Group,number>()
   const records=chosen(book,plan).flatMap(row=>{
     const group=groupOf(row.kind).id
     const priority=(position.get(group)||0)+1
     position.set(group,priority)
-    const fact=facts.find(f=>f.id===row.factId)
-    if(row.private||hidden.has(row.values.name)||(['school','work'].includes(row.kind)&&hidden.has(row.values.org))||
-       (row.factId&&(!fact||fact.sensitive||fact.status==='excluded')))return []
+    if(!visible(row))return []
     const values:Entry['values']={}
     for(const f of fields(row.kind)){
       const value=row.values[f.key]
