@@ -722,3 +722,150 @@ test('묶음 확인 · 명확한 새 기간만 분리하고 이미 연결된 기
   assert.deepEqual(values(7),{name:'기존 제목',role:'설계'});
   assert.ok(entries.find(r=>r.factId==='item7').checked.includes('role'));
 });
+
+function reviewData(periods=[],profile={}){
+  const workspace=require('./test-career-fixture.cjs').data();
+  workspace.profile=profile;
+  workspace.stories=[];
+  workspace.careerFacts=periods.map((period,i)=>({id:'term'+i,title:'활동 '+i,period,category:'activity',status:'verified'}));
+  return workspace;
+}
+
+test('커리어 보완 · 학기일 수 있는 기간은 날짜를 비우고 원문만 보존',async t=>{
+  const periods=['2080-1 ~ 2081-2','2080-01 ~ 2081-2','2080-1 ~ 현재','2080년 1학기 ~ 2081년 2학기',
+    '2080.03-2081.02.29','2080년 3월 ~ 2080년 2월','2080.3. ~','2080.3. ~ 2081.4. 예정'];
+  const {open,review,save,p,call}=await bulkPage(t,reviewData(periods));
+  await open();await review.click();await save.click();await saved(p);
+  const {book}=await call();
+  assert.equal(book.entries.length,periods.length);
+  for(const [i,r] of book.entries.entries()){
+    assert.equal(r.values.evidence,'이전 기간 · '+periods[i]);
+    assert.ok(!r.values.start&&!r.values.end,periods[i]);
+  }
+});
+
+test('커리어 보완 · 한글 연월일, 마지막 점, 붙여 쓴 범위와 명시한 1월',async t=>{
+  const cases=[
+    ['2080년 3월 ~ 2081년 4월','2080-03','2081-04'],
+    ['2080년2월29일 ~ 2081년 1월 2일','2080-02-29','2081-01-02'],
+    ['2080.3. ~ 2081.4.','2080-03','2081-04'],
+    ['2080. 3. 1. ~ 2081. 4. 2.','2080-03-01','2081-04-02'],
+    ['2080.03-2081.04','2080-03','2081-04'],
+    ['2080-01 ~ 2081-02','2080-01','2081-02'],
+    ['2080년 1월 ~ 현재','2080-01','진행 중']
+  ];
+  const {open,review,save,p,call}=await bulkPage(t,reviewData(cases.map(c=>c[0])));
+  await open();await review.click();await save.click();await saved(p);
+  const {book}=await call();
+  assert.deepEqual(book.entries.map(r=>[r.values.start,r.values.end]),cases.map(c=>c.slice(1)));
+});
+
+test('커리어 보완 · 새 기간 원문과 확인 필요 이유, 기존 근거 비공개',async t=>{
+  const w=reviewData(['2080-1 ~ 2081-2','2080년 3월 ~ 현재','2080.4 ~ 2080.9'],{
+    name:'가상 별',phone:'010-0000-0000',projects:[{name:'숲 지도',startDate:'그해 봄'}]});
+  const {open,review,dialog,save,p,call,records}=await bulkPage(t,w);
+  const {owner,revision,book}=await call();
+  const values={name:'기존 활동',evidence:'비공개 근거',start:'2080-05'};
+  book.entries.push({id:'fact-term2',factId:'term2',kind:'activity',checked:[],values});
+  await call('career-book',{owner,revision,book});
+  await open();await review.click();
+  const text=await dialog.innerText();
+  assert.ok(text.includes('2080-1 ~ 2081-2')&&text.includes('2080년 3월 ~ 현재'));
+  assert.doesNotMatch(text,/010-0000|비공개 근거|2080\.4 ~ 2080\.9/);
+  await save.click();await saved(p);
+  assert.match(await p.locator('#ci-basic .ci-record').innerText(),/따로 확인/);
+  await p.locator('#ci-project .ci-group-label').click();
+  assert.match(await p.locator('#ci-project .ci-record').innerText(),/원문을 확인/);
+  assert.deepEqual((await call()).book.entries.find(r=>r.factId==='term2').values,values);
+  assert.doesNotMatch(JSON.stringify(await records()),/근거|2080-1 ~|010-0000/);
+});
+
+test('커리어 보완 · 폰에서 확인창을 닫았다 다시 열면 체크를 뺀 기록이 유지됨',async t=>{
+  const {open,review,dialog,save,p,call}=await bulkPage(t,reviewData(['지난봄','지난여름']));
+  await p.setViewportSize({width:390,height:844});
+  await open();await review.click();
+  const boxes=dialog.getByRole('checkbox');
+  await boxes.first().uncheck();
+  for(const close of [()=>press(dialog,'닫기'),()=>p.keyboard.press('Escape'),()=>press(dialog,'취소'),
+    ()=>p.locator('.modal-backdrop').click({position:{x:2,y:2}})]){
+    await close();await dialog.waitFor({state:'detached'});await review.click();
+    assert.equal(await boxes.first().isChecked(),false);
+    assert.equal(await boxes.last().isChecked(),true);
+  }
+  assert.equal((await call()).book.entries.length,0);
+  await save.click();await saved(p);
+  assert.deepEqual((await call()).book.entries.map(r=>r.factId),['term1']);
+  await review.click();assert.equal(await boxes.count(),1);
+  assert.equal(await boxes.first().isChecked(),true);
+});
+
+test('커리어 보완 · 설명의 연락처만 기록별로 알리고 저장 허용',async t=>{
+  const w=reviewData(['2080-1 ~ 2081-2','2080년 3월 ~ 2081년 4월','2080.03-2081.04']);
+  const descriptions=['안내 지도를 만들었어요. 문의 010-0000-0000','전시를 기획했어요. map@example.org','참가자 120명과 2080-03-01에 출발했어요.'];
+  w.careerFacts.forEach((f,i)=>{
+    f.title=['산책길 안내','가상 마을 전시','봄맞이 걷기'][i];
+    f.description=descriptions[i];
+  });
+  const {open,review,dialog,save,p,call}=await bulkPage(t,w);
+  await open();await review.click();
+  const cards=dialog.locator('.ci-summary');
+  const warning=/연락처가 있을 수 있어요/;
+  assert.match(await cards.nth(0).innerText(),warning);
+  assert.match(await cards.nth(1).innerText(),warning);
+  assert.doesNotMatch(await cards.nth(2).innerText(),warning);
+  for(const width of [1440,390]){
+    await p.setViewportSize({width,height:width===390?844:960});
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await shot(p,'career-'+width+'.jpg');
+  }
+  await save.click();await saved(p);
+  assert.deepEqual((await call()).book.entries.map(r=>r.values.long),descriptions);
+  await p.locator('#ci-activity .ci-group-label').click();await press(p,'산책길 안내 수정');
+  assert.match(await dialog.innerText(),warning);
+  for(const value of ['문의 0200000000','연락처 +82 10 0000 0000','문의 01000000000','help+map@example.org']){
+    await dialog.locator('#info-field-long').fill(value);
+    assert.match(await dialog.innerText(),warning);
+  }
+  await dialog.locator('#info-field-long').fill('안내 지도를 만들었어요.');
+  assert.doesNotMatch(await dialog.innerText(),warning);
+});
+
+test('검수 보완 · 빗금 학기와 혼합 범위는 비우고 점 표기, 두 자리 월, 일까지 쓴 날짜는 유지',async t=>{
+  const ambiguous=['2080/1 ~ 2081/2','2080/1-2080/2','2080/1 ~ 현재','2080.03 – 2081/2','2080-1 ～ 2081/02','2080:1 ~ 2081:2'];
+  const clear=[
+    ['2080.3 ~ 2081.4','2080-03','2081-04'],
+    ['2080.1-2080.2','2080-01','2080-02'],
+    ['2080/01 ~ 2081/02','2080-01','2081-02'],
+    ['2080/1/3 ~ 2081/2/4','2080-01-03','2081-02-04']
+  ];
+  const periods=[...ambiguous,...clear.map(c=>c[0])];
+  const {open,review,save,p,call}=await bulkPage(t,reviewData(periods));
+  await open();await review.click();await save.click();await saved(p);
+  const {book}=await call();
+  assert.deepEqual(book.entries.map(r=>r.values.evidence),periods.map(v=>'이전 기간 · '+v));
+  assert.deepEqual(book.entries.map(r=>[r.values.start,r.values.end]),[
+    ...ambiguous.map(()=>[undefined,undefined]),...clear.map(c=>c.slice(1))
+  ]);
+});
+
+test('검수 보완 · 저장 충돌 후 최신 기록을 열어도 뺀 체크는 유지하고 저장 성공 후 초기화',async t=>{
+  const w=reviewData([],{projects:[{name:'초안 지도'},{name:'개인 지도',description:'가상 연락처 test@example.org'}]});
+  const {p,call,open,dialog,review,save,records}=await bulkPage(t,w);
+  await open();await review.click();
+  const skipped=dialog.getByRole('checkbox',{name:'개인 지도'});
+  await skipped.uncheck();
+  const {owner,revision,book}=await call();
+  book.entries.find(r=>r.values.name==='초안 지도').values.name='최신 지도';
+  await call('career-book',{owner,revision,book});
+  const response=p.waitForResponse(r=>r.url().endsWith('/career-book')&&r.request().method()==='PUT');
+  await save.click();assert.equal((await response).status(),409);
+  await p.locator('.ci-problem summary').waitFor();
+  p.once('dialog',d=>d.accept());
+  await press(p,'초안 버리고 최신 기록 열기');await saved(p);
+  await review.click();
+  assert.equal(await skipped.isChecked(),false);
+  assert.equal(await dialog.getByRole('checkbox',{name:'최신 지도'}).isChecked(),true);
+  await save.click();await saved(p);
+  assert.deepEqual((await records()).map(r=>r.fields.name),['최신 지도']);
+  await review.click();assert.equal(await skipped.isChecked(),true);
+});

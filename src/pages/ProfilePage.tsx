@@ -40,6 +40,16 @@ function Cell({row,f,fmt,copy,edit,limit}:{row:Entry; f:ReturnType<typeof fields
    {unknownDay&&<div className="ci-reason">일자를 몰라 일까지 복사할 수 없어요. <button onClick={()=>copy(f.label,dateText(v,0))}>월만 복사</button></div>}
  </div>
 }
+function reviewReason(row:Entry){
+ const remaining=fields(row.kind).filter(f=>row.values[f.key]&&f.private!=='self'&&!row.checked.includes(f.key))
+ const personal=[...new Set(remaining.map(f=>f.private).filter(Boolean).map(v=>v==='contact'?'연락처':v==='address'?'주소':'병역'))].join('·')
+ const original=row.unmapped&&!row.unmappedDone
+ if(personal&&original)return '개인정보는 따로 확인하고 옮기지 못한 원문을 확인해 주세요.'
+ if(personal)return '‘수정’을 눌러 '+personal+' 항목을 따로 확인해 주세요.'
+ if(original)return '옮기지 못한 원문을 확인해 주세요.'
+ if(remaining.length)return '아직 확인하지 않은 칸이 있어요.'
+ return ''
+}
 function RecordFields({row,fmt,limit,copy,edit,done}:{row:Entry;done:()=>void;fmt:Format;limit:string;copy:Copy;edit:(key:string)=>void}) {
  const list=fields(row.kind)
  const [more,setMore]=useState(false)
@@ -84,6 +94,7 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
  const [panel,setPanel]=useState<Panel>(null)
  const [editing,setEditing]=useState<{row:Entry;key?:string;fromList?:boolean;fact?:CareerFact}>()
  const [review,setReview]=useState<Entry[]>()
+ const [skipped,setSkipped]=useState<string[]>([])
  const [firstName,setFirstName]=useState('')
  const starting=state.entries.length===0
  const [only,setOnly]=useState(false)
@@ -113,14 +124,16 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
    .map(f=>proposal(f,workspace.careerSources)).filter(visible)
    .filter(r=>!state.none.includes(groupOf(r.kind).id))
  const reviewCount=pending.length+eligible.length
- function confirm(rows:Entry[]){
+ function confirm(rows:Entry[],skip:string[]){
    const existing=new Set(state.entries.map(e=>e.id))
    const fresh=rows.filter(r=>!existing.has(r.id))
    const updates=new Map(rows.map(r=>[r.id,r.checked]))
    const entries=state.entries.map(e=>updates.has(e.id)?{...e,checked:updates.get(e.id)!}:e).concat(fresh)
    const plans=state.plans.map(p=>applications.some(a=>a.id===p.id)||p.id.startsWith('manual-')
      ?{...p,order:[...p.order,...fresh.map(r=>r.id)]}:p)
-   persist({...state,entries,plans,none:state.none.filter(id=>!fresh.some(r=>groupOf(r.kind).id===id))})
+   setSkipped(skip)
+   const next={...state,entries,plans,none:state.none.filter(id=>!fresh.some(r=>groupOf(r.kind).id===id))}
+   persist(next,false,()=>setSkipped([]))
    setReview(undefined)
  }
  function remove(row:Entry){
@@ -233,7 +246,6 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
  }
  const close=()=>setPanel(null)
  const jump=(id:Group)=>setOpened(opened.includes(id)?opened.filter(k=>k!==id):[...opened,id])
- const needsReview=(r:Entry)=>(!!r.unmapped&&!r.unmappedDone)||fields(r.kind).some(f=>r.values[f.key]&&f.private!=='self'&&!r.checked.includes(f.key))
  const emptyGroup=(id:Group,none:boolean)=>{
    const next=none?state.none.filter(n=>n!==id):[...state.none,id]
    if(persist({...state,none:next})){
@@ -349,6 +361,7 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
         </div>}
         {!g.none&&(open||plan)&&g.rows.map((r,i)=>{
          const title=r.values.name||r.values.org||titles[r.kind]
+         const reason=open&&!plan?reviewReason(r):''
          const included=selected.includes(r)
          const capped=!!plan?.caps[g.id]
          return <article key={r.id} className={'ci-record'+(plan&&!included?' ci-skip':'')}>
@@ -357,13 +370,14 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
             {plan&&!only?<label className="ci-check"><input type="checkbox" aria-label={title+' 선택'} disabled={capped&&Number(plan.caps[g.id])===0} checked={included} onChange={()=>pick(r,g.id)}/>{title}</label>:
              <span className="ci-rec-name">{g.id!=='basic'&&title}</span>}
             {plan&&!only&&<small className="ci-picked">{included?'넣음':'이번에 안 넣음'}</small>}
-            {open&&!plan&&<span className={'ci-flag '+(needsReview(r)?'ci-amber':'')}>{r.private?'나만 보기':needsReview(r)?'확인 필요':r.checked.length?'확인함':''}</span>}
+            {open&&!plan&&<span className={'ci-flag '+(reason?'ci-amber':'')}>{r.private?'나만 보기':reason?'확인 필요':r.checked.length?'확인함':''}</span>}
             {!only&&g.rows.length>1&&<div className="ci-moves">
              <button aria-label={title+' 위로'} aria-disabled={!i} onClick={()=>{if(i)move(r,g.rows[i-1])}}><i className="ci-arrow"/>위로</button>
              <button aria-label={title+' 아래로'} aria-disabled={i===g.rows.length-1} onClick={()=>{if(i<g.rows.length-1)move(r,g.rows[i+1])}}><i className="ci-arrow"/>아래로</button>
             </div>}
             {open&&<button className="ci-edit" aria-label={title+' 수정'} onClick={()=>setEditing({row:r})}><Icon name="edit" size={14}/>수정</button>}
           </div>
+          {reason&&!r.private&&<p className="ci-fine">{reason}</p>}
           {open&&<RecordFields row={r} done={()=>persist({...state,entries:state.entries.map(x=>x===r?{...r,unmappedDone:true}:x)})} fmt={options.format} limit={options.limit} copy={copy} edit={key=>setEditing({row:r,key})}/>}
         </article>})}
         {!g.none&&g.id!=='basic'&&open&&!plan&&<div className="ci-other">
@@ -374,7 +388,7 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
      })}
     </div>
    </div>
-   {review&&<Confirm entries={state.entries} rows={review} save={confirm} close={()=>setReview(undefined)}/>}
+   {review&&<Confirm entries={state.entries} rows={review} facts={snapshot.facts} initialSkip={skipped} save={confirm} dismiss={ids=>{setSkipped(ids);setReview(undefined)}}/>}
    {editing&&<Editor entries={state.entries} remove={()=>remove(editing.row)} initial={editing.row} sources={workspace.careerSources} fact={editing.fact} raw={editing.fact?undefined:original(editing.row)}
      focusKey={editing.key} hasBasic={state.entries.some(x=>x.kind==='basic')} fresh={!state.entries.some(e=>e.id===editing.row.id)} close={()=>setEditing(undefined)} save={save}/>}
    {panel==='bot'&&<Bot state={state} plan={plan} snapshot={snapshot} save={(grants,grantFor)=>{persist({...state,grants,grantFor},true);close()}} close={close}/>}

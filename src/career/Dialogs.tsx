@@ -95,6 +95,7 @@ export function Editor({initial,save,close,fresh,hasBasic,focusKey,sources,fact,
           update({...e,sourceIds:event.target.checked?[...ids,src.id]:ids.filter(id=>id!==src.id)})
         }}/>{src.name}</label>)}
       </details>}
+      <ContactNotice row={e}/>
       <label className="ci-check ci-confirm"><input type="checkbox" disabled={!relevant.length} checked={checked} onChange={ev=>update({...e,checked:[...e.checked.filter(k=>!relevant.some(f=>f.key===k)),...(ev.target.checked?relevant.map(f=>f.key):[])]})}/>공개 가능한 칸 모두 확인함</label>
       <p className="ci-fine">연락처·주소·병역은 각각 확인하고 따로 허용해야 해요. 나만 보는 칸은 제외돼요.</p>
       <div className="ci-foot">{!fresh&&<button className="button ci-danger" type="button" onClick={()=>setDeleting(true)}>기록 지우기</button>}{error&&<strong role="alert">{error}</strong>}<button type="button" className="button" onClick={cancel}>취소</button><button type="submit" className="button primary">저장</button></div>
@@ -182,12 +183,16 @@ export function duplicate(entries:Entry[],row:Entry){
 // 이전 검토함의 기간은 자유 입력이다. 어느 쪽 날짜인지 모르는 단일 값은 추측하지 않는다.
 function periodRange(period:string){
   function date(s:string){
-    const m=/^(\d{4})([./-])(\d{1,2})(?:\2(\d{1,2}))?$/.exec(s.trim())
-    if(!m)return
+    const text=s.trim()
+    const m=/^(\d{4})(년)\s*(\d{1,2})월(?:\s*(\d{1,2})일)?$/.exec(text)||
+      /^(\d{4})([/-])(\d{1,2})(?:\2(\d{1,2}))?$/.exec(text)||
+      /^(\d{4})(\.)\s*(\d{1,2})(?:\.\s*(\d{1,2}))?\.?$/.exec(text)
+    // 2080-1, 2080/1처럼 학기일 수 있는 표기는 월로 추측하지 않는다.
+    if(!m||('-/'.includes(m[2])&&m[3].length===1&&!m[4]))return
     const value=m[1]+'-'+m[3].padStart(2,'0')+(m[4]?'-'+m[4].padStart(2,'0'):'')
     return validDate(value)?value:undefined
   }
-  const parts=period.split(/[~～–—]|\s+-\s+/)
+  const parts=period.split(/[~～–—]|\s+-\s+|-(?=\d{4}[./-])/)
   if(parts.length!==2)return
   const start=date(parts[0])
   const end=/^(현재|재직\s*중|진행\s*중)$/.test(parts[1].trim())?'진행 중':date(parts[1])
@@ -219,33 +224,54 @@ export function reviewFields(row:Entry){
   return fields(row.kind).filter(f=>!f.private&&row.values[f.key]?.trim()&&row.values[f.key].trim()!=='확인 필요')
 }
 
-export function Confirm({entries,rows,save,close}:{entries:Entry[];rows:Entry[];save:(rows:Entry[])=>void}&Close){
+function ContactNotice({row,pendingOnly=false}:{row:Entry;pendingOnly?:boolean}){
+  const phone=/(?:^|\D)(?:0|\+82[ .-]?)(?:1[016789]|2|[3-6]\d|70)[ .-]?\d{3,4}[ .-]?\d{4}(?!\d)/
+  const email=/[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/i
+  const match=reviewFields(row).some(f=>{
+    if(f.type!=='long'||(pendingOnly&&row.checked.includes(f.key)))return false
+    return phone.test(row.values[f.key])||email.test(row.values[f.key])
+  })
+  return match?<div className="ci-contact" role="status">설명에 연락처가 있을 수 있어요. 전화번호나 이메일을 확인해 주세요.</div>:null
+}
+
+export function Confirm({entries,rows,facts,initialSkip,save,dismiss}:{
+  entries:Entry[];rows:Entry[];facts:CareerFact[];initialSkip:string[];save:(rows:Entry[],skip:string[])=>void;dismiss:(skip:string[])=>void
+}){
   const existing=new Set(entries.map(e=>e.id))
   const fresh=rows.filter(r=>!existing.has(r.id))
   const duplicates=new Set(fresh.filter((r,i)=>duplicate([...entries,...fresh.slice(0,i)],r)).map(r=>r.id))
-  const [skip,setSkip]=useState(()=>[...duplicates])
+  const [skip,setSkip]=useState(()=>[...new Set([...duplicates,...initialSkip])])
+  const close=()=>dismiss(skip)
+  const periods=new Map(facts.map(f=>[f.id,f.period]))
   const pending=(r:Entry)=>reviewFields(r).filter(f=>!r.checked.includes(f.key))
   const reviewed=rows.filter(r=>!skip.includes(r.id))
   const count=reviewed.reduce((n,r)=>n+pending(r).length,0)
   return <Modal kicker="봇에게 보일 정보" title="내용 보고 한 번에 확인" onClose={close}>
     <div className="ci-form ci-bulk">
-      <p>체크한 기록의 아래 내용만 확인해요. 체크를 빼면 나중에 다시 볼 수 있어요.</p>
-      <p className="ci-fine">연락처·주소·병역·생년월일·자격 번호와 나만 보는 칸은 제외했어요. 설명에 개인정보가 있으면 먼저 수정해 주세요.</p>
+      <p>개인정보가 있거나 나중에 볼 기록은 체크를 빼 주세요.</p>
+      <p className="ci-fine">연락처·주소·병역·생년월일·자격 번호와 나만 보는 칸은 제외했어요. 따로 확인할 칸이나 원문이 남으면 ‘확인 필요’로 보여요.</p>
       {groups.map(g=>{
         const items=rows.filter(r=>g.kinds.includes(r.kind))
         return items.length>0&&<section key={g.id}>
           <h3>{g.title} · {items.length}건</h3>
-          {items.map(r=><div key={r.id} className="ci-summary">
-            <label className="ci-check"><input type="checkbox" checked={!skip.includes(r.id)} onChange={ev=>setSkip(ev.target.checked?skip.filter(id=>id!==r.id):[...skip,r.id])}/>
-              <b>{!existing.has(r.id)&&'이전 검토함 · '}{r.values.name||r.values.org||titles[r.kind]}</b>
-            </label>
-            {duplicates.has(r.id)&&<p>같은 이름이 이미 있어요. 고르면 별도 기록으로 추가됩니다.</p>}
-            <dl>{pending(r).map(f=><div key={f.key}><dt>{f.label}</dt><dd>{r.values[f.key]}</dd></div>)}</dl>
-          </div>)}
+          {items.map(r=>{
+            const period=!existing.has(r.id)&&r.factId&&periods.get(r.factId)
+            return <div key={r.id} className="ci-summary">
+              <label className="ci-check"><input type="checkbox" checked={!skip.includes(r.id)} onChange={ev=>setSkip(ev.target.checked?skip.filter(id=>id!==r.id):[...skip,r.id])}/>
+                <b>{!existing.has(r.id)&&'이전 검토함 · '}{r.values.name||r.values.org||titles[r.kind]}</b>
+              </label>
+              {duplicates.has(r.id)&&<p>같은 이름이 이미 있어요. 고르면 별도 기록으로 추가됩니다.</p>}
+              {period&&<div className="ci-period">이전 기간 원문 · {period}
+                {!r.values.start&&<div className="ci-reason">날짜는 비워 뒀어요. 저장 후 ‘수정’을 눌러 입력해 주세요.</div>}
+              </div>}
+              <ContactNotice row={r} pendingOnly/>
+              <dl>{pending(r).map(f=><div key={f.key}><dt>{f.label}</dt><dd>{r.values[f.key]}</dd></div>)}</dl>
+            </div>
+          })}
         </section>
       })}
       <div className="ci-foot"><button className="button" onClick={close}>취소</button>
-        <button className="button primary" disabled={!count} onClick={()=>save(reviewed.map(r=>({...r,checked:[...r.checked,...pending(r).map(f=>f.key)]})))}>{count}칸 확인하고 저장</button>
+        <button className="button primary" disabled={!count} onClick={()=>save(reviewed.map(r=>({...r,checked:[...r.checked,...pending(r).map(f=>f.key)]})),skip)}>{count}칸 확인하고 저장</button>
       </div>
     </div>
   </Modal>
