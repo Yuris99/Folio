@@ -257,6 +257,8 @@ body:has(.ci) {overflow-x:clip}
 .ci .ci-foot .ci-danger {margin-right:auto;color:var(--fail-text);background:var(--fail-soft)}
 .ci .ci-bulk .ci-foot {position:static}
 .ci .ci-summary {margin:14px 0;padding:14px;background:var(--panel-2);border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+.ci .ci-period {margin-top:8px;color:var(--muted);font-size:13px;white-space:pre-wrap}
+.ci .ci-contact {margin-top:10px;padding:9px 12px;border-radius:8px;background:var(--warning-soft);color:var(--warning-text);font-size:13px;font-weight:600;word-break:keep-all}
 .ci .ci-summary dl {margin:8px 0 0}
 .ci .ci-summary dl div {display:grid;grid-template-columns:minmax(72px,25%) 1fr;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:14px}
 .ci .ci-summary dt {color:var(--muted)}

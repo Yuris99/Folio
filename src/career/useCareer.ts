@@ -110,10 +110,16 @@ export function useCareer(owner:string,guard:LeaveGuard){
   const active=useRef(false)
   const stopped=useRef(false)
   const permission=useRef(false)
+  const afterSave=useRef<(()=>void)|undefined>(undefined)
   const dirty=!!state&&state!==snapshot?.book
   function accept(s:Snapshot){
     base.current=s; setSnapshot(s);latest.current=s.book;setState(s.book)
     stopped.current=false;setError('');setConflict(undefined)
+  }
+  function saved(s:Snapshot){
+    accept(s)
+    afterSave.current?.()
+    afterSave.current=undefined
   }
   function verify(s:Snapshot){
     if(s?.owner!==owner||!s?.revision||s.book?.version!==2)throw Error('로그인한 계정 또는 서버 버전을 확인해 주세요.')
@@ -144,7 +150,7 @@ export function useCareer(owner:string,guard:LeaveGuard){
         const ids=new Set(pending.entries.map(r=>r.id))
         const deleted=base.current.book.entries.filter(r=>!ids.has(r.id)).map(r=>r.id)
         const s=verify(await api.saveCareer(owner,base.current.revision,pending,share,deleted))
-        if(pending===latest.current)accept(s)
+        if(pending===latest.current)saved(s)
         else{
           base.current=s;setSnapshot(s)
           if(share&&!permission.current){latest.current={...latest.current,until:s.book.until,grantFor:s.book.grantFor};setState(latest.current)}
@@ -159,8 +165,9 @@ export function useCareer(owner:string,guard:LeaveGuard){
       if(!stopped.current&&latest.current!==base.current?.book)void flush()
     }
   }
-  function persist(next:Saved,share=false){
+  function persist(next:Saved,share=false,onSaved?:()=>void){
     if(!base.current)return false
+    if(onSaved)afterSave.current=onSaved
     latest.current=next;setState(next)
     if(share)permission.current=true
     void flush()
@@ -169,7 +176,7 @@ export function useCareer(owner:string,guard:LeaveGuard){
   async function compare(){
     try{
       const s=verify(await api.career())
-      if(equal(s.book,latest.current))accept(s)
+      if(equal(s.book,latest.current))saved(s)
       else{
         const before=base.current?.book, draft=latest.current
         // Archiving a selected application can also revoke its disclosure grant.
@@ -192,6 +199,7 @@ export function useCareer(owner:string,guard:LeaveGuard){
     permission.current=false
     accept(conflict)
     if(useMine)persist(comparison.merged)
+    else afterSave.current=undefined
   }
   function retry(){
     // A grant is never silently renewed after an uncertain write.
