@@ -9,7 +9,7 @@
     "dev": "vite",
     "dev:api": "node server.js",
     "preview": "vite preview",
-    "test": "node --no-warnings --experimental-strip-types test-priority.mjs && node test-server.js && node --test test-discovery.js test-access.js test-deployment.cjs test-settings.cjs test-career.cjs",
+    "test": "node --no-warnings --experimental-strip-types test-priority.mjs && node --no-warnings --experimental-strip-types --test test-career-input.mjs test-career-find.mjs test-application-flow.mjs test-example.mjs && node test-server.js && node --test test-discovery.js test-access.js test-deployment.cjs test-settings.cjs test-career.cjs",
     "check": "tsc -b --pretty false && node --check server.js && node --check preflight.js && node --check lib/job-discovery.js && node --check lib/watch-companies.js && node --check lib/folio-mcp.js",
     "preflight": "node preflight.js",
     "preflight:production": "node preflight.js --production"

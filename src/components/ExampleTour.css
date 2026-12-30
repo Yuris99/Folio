@@ -1,0 +1,14 @@
+.example-tour {display:grid;gap:16px;overflow-wrap:anywhere;line-height:1.6;word-break:keep-all}
+.example-tour p {margin:0;font-size:14px}
+.example-tour small {color:var(--accent-text);font-weight:700}
+.example-tour h3 {font-size:20px;margin:5px 0 12px}
+.example-tour blockquote {margin:0 0 14px;padding:18px;border-radius:12px;white-space:pre-line;background:var(--panel-2);font-size:15px}
+.example-track {display:flex;gap:4px;margin:0 0 12px}
+.example-track span {flex:1;height:5px;border-radius:3px;background:var(--line)}
+.example-track .done {background:var(--accent)}
+.login-card .example-trigger {width:100%;min-height:44px;margin-top:12px}
+.today-planner .today-focus .onboarding-strip:has(.example-trigger) {display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.today-focus .onboarding-strip button {margin:0;min-height:42px}
+.today-focus .onboarding-strip .example-trigger {background:transparent;color:white;border:1px solid #a4bddd}
+.today-focus .onboarding-strip .example-trigger:hover {background:#ffffff1c}
+.modal .example-tour p {line-height:1.65}

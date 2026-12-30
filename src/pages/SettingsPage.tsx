@@ -30,18 +30,24 @@ export function SettingsPage({ workspace, mutate, onDeleteAccount }: { workspace
     </section>
     <section className="card folio-settings">
       <h2>전체 내보내기</h2>
+      <p>JSON은 내 기록을 따로 읽기 위한 파일이에요. 채팅 가져오기로 복원할 수 없어요.</p>
       <p>커리어 순서와 지원별 선택, 이전 메모와 상담, 지원 문서, 할 일도 포함됩니다. 첨부는 목록만 들어갑니다.</p>
       <a className="button" href={api.exportUrl()} download>JSON 저장</a>
+      <details>
+        <summary>다른 PC로 옮기거나 백업하려면</summary>
+        <p>같은 서버라면 다른 PC에서 같은 계정으로 접속하세요. 로컬 데모는 그 설치에서만 보입니다.</p>
+        <p>서버를 옮기는 관리자는 실행을 멈추고 데이터 폴더 전체를 별도 보관하세요. 기본 폴더는 .data이고 db.json과 uploads 폴더가 함께 필요합니다.</p>
+        <p>새 서버의 빈 폴더에서 같은 버전으로 열고 기록 수와 첨부를 확인하세요. 백업에 다른 사람의 자료와 인증 정보도 들어 있으니 공유하지 마세요.</p>
+      </details>
     </section>
-    <section className="card folio-settings">
+    {workspace.vaultNotes.length>0 && <section className="card folio-settings">
       <h2>기존 메모 · {workspace.vaultNotes.length}건</h2>
-      {workspace.vaultNotes.length === 0 && <p>보관된 메모가 없습니다.</p>}
       {workspace.vaultNotes.map(note => <details key={note.id}>
         <summary>{note.title}</summary>
         <small>읽기 전용 · {note.updatedAt || note.createdAt}</small>
         <pre>{note.content}</pre>
       </details>)}
-    </section>
+    </section>}
     {workspace.consultations.length > 0 && <section className="card folio-settings">
       <h2>기존 상담 · {workspace.consultations.length}건</h2>
       {workspace.consultations.map(item => <details key={item.id}>

@@ -1,0 +1,26 @@
+.career-find {display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.career-find-tools {display:flex;gap:6px}
+.career-find-tools input {min-width:0;flex:1;min-height:44px;font-size:16px}
+.career-find small {font-size:13px;line-height:1.45;color:var(--muted)}
+.career-find .find-warning {color:var(--warning-text)}
+.career-find article {display:grid;gap:8px;padding:14px;background:var(--panel-2);border:1px solid var(--line);border-radius:12px}
+.career-find article strong {color:var(--accent-text);font-size:13px}
+.career-find article p {white-space:pre-wrap;font-size:15px;line-height:1.65;margin:0}
+.career-find article .button {justify-self:start}
+.career-find .button,.draft-career>.button {min-height:42px;font-size:14px}
+.draft-career {display:grid;justify-items:start;gap:10px;grid-template-columns:minmax(0,1fr)}
+.draft-career .career-find {width:100%}
+.draft-career p {margin:0}
+
+.career-find-tools input {scroll-margin-block-start:24px}
+.ci .career-find .button.small,.application-form .draft-career .button.small,
+.ci .ci-templates .button.small,.interview-copy>.button.small {height:auto;min-height:44px}
+.career-find .button {scroll-margin-bottom:100px}
+
+.snippet-actions,.snippet-bundle>div {display:flex;flex-wrap:wrap;gap:8px}
+.snippet-actions .button[aria-pressed=true] {color:var(--accent-text);background:var(--accent-soft);border-color:var(--accent-line)}
+.snippet-bundle {display:grid;gap:8px;padding:12px;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:12px}
+.career-find .snippet-bundle summary {font-size:14px;color:var(--accent-text);font-weight:700;cursor:pointer;padding:6px 0}
+.career-find .snippet-bundle p {line-height:1.65;white-space:pre-wrap;font-size:15px;margin:8px 0}
+.career-find-tools {align-items:center}
+.career-find-tools .button.small {padding-block:6px}

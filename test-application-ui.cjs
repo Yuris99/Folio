@@ -226,7 +226,7 @@ test('4. 전형 정보가 전혀 없으면 수정 창의 기본 서류 단계를
   assert.equal(item.processSteps[0].dateTbd, true);
   assert.equal(item.nextProcess, '서류 마감');
   assert.equal(item.companyScore, 4);
-  assert.equal(await card(company).getByRole('button', { name: /다음 단계/ }).count(), 1);
+  assert.equal(await card(company).getByRole('button', { name: '제출 완료 기록', exact: true }).count(), 1);
 });
 
 test('5. 공고 저장에서 마감을 비우고 지원을 만들면 마감 미정, 서류 예정', async () => {
@@ -819,6 +819,40 @@ test('두 탭에서 오래된 지원을 직접 수정하면 완료를 지키고 
     assert.equal(updated.nextProcess, '팀 인터뷰');
     assert.equal(updated.memo, '아직 작성 중인 지원 동기');
   });
+});
+
+test('관심에서 지원서 작성 중 다른 기기가 서류를 넘겨도 새 글과 완료 상태를 함께 저장', async () => {
+  const company = '은하편집실기기연동';
+  const record = await api('applications', { company, role:'편집', status:'관심', memo:'기존 문단',
+    processSteps:['서류 마감','1차 면접'].map((name,i) => ({ id:'write-'+i, name, status:'예정', dateTbd:true, date:'' })) });
+  await page.goto(origin + '/?view=applications');
+  await card(company).getByRole('button', {name:'지원서 작성', exact:true}).click();
+  const status = form().locator('[name=status]'), memo = form().locator('[name=memo]');
+  assert.equal(await status.inputValue(),'지원 준비');
+  const draft = '기존 문단\n이어 쓴 글';
+  await memo.fill(draft);
+  await api('applications/'+record.id+'/advance', {expectedStepId:'write-0', expectedUpdatedAt:record.updatedAt});
+  const submit = form().getByRole('button', {name:'저장',exact:true});
+  await submit.click();
+  const resume = form().getByRole('button',{name:'이어서 수정'});
+  await resume.waitFor();
+  assert.equal(await memo.inputValue(),draft);
+  assert.equal((await applicationFor(company)).item.memo,'기존 문단');
+  assert.ok(await submit.isDisabled());
+  // 직접 바꾼 상태는 자동으로 합치지 않는다.
+  await status.selectOption('관심');
+  assert.equal(await resume.count(),0);
+  await status.selectOption('지원 준비');
+  await resume.click();
+  const remote = (await applicationFor(company)).item;
+  assert.equal(await status.inputValue(),remote.status);
+  assert.equal(await memo.inputValue(),draft);
+  await save();
+  const updated = (await applicationFor(company)).item;
+  assert.equal(updated.memo,draft);
+  assert.equal(updated.status,remote.status);
+  assert.equal(updated.processSteps[0].status,'완료');
+  assert.equal(updated.nextProcess,'1차 면접');
 });
 
 test('두 탭이 같은 초안을 바꾼 경우 양쪽 글을 덮어쓰지 않음', async () => {

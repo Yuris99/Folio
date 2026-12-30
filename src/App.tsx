@@ -5,6 +5,7 @@ import { RefreshJobList } from './components/JobWorkspace';
 import { Modal } from './components/Modal';
 import { Layout } from './components/Layout';
 import { useFolio } from './hooks/useFolio';
+import { ExampleTour } from './components/ExampleTour';
 import { ApplicationsPage } from './pages/ApplicationsPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { HomePage } from './pages/HomePage';
@@ -77,6 +78,7 @@ export default function App() {
       {demo || folio.health?.googleConfigured
         ? <button className="google-login" onClick={api.loginWithGoogle}>{demo ? '로컬 데모로 시작' : 'Google로 계속하기'}</button>
         : <p>{folio.health ? '서버에 Google 로그인이 설정되지 않았습니다.' : '서버 연결 상태를 확인하세요.'}</p>}
+      <ExampleTour/>
       {demo && <small>이 PC의 데모 계정에 저장됩니다. 개인 자료를 입력하지 마세요.</small>}
     </section></div>;
   }
@@ -84,7 +86,7 @@ export default function App() {
   const page = {
     settings: <SettingsPage onDeleteAccount={folio.deleteAccount} workspace={folio.workspace} mutate={folio.mutate} />,
     home: <HomePage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
-    applications: <ApplicationsPage leaveGuard={leaveGuard} writes={folio.applicationWrites} workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
+    applications: <ApplicationsPage owner={folio.user.id} leaveGuard={leaveGuard} writes={folio.applicationWrites} workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     calendar: <CalendarPage workspace={folio.workspace} navigate={navigate} mutate={folio.mutate} />,
     career: <ProfilePage workspace={folio.workspace} mutate={folio.mutate} leaveGuard={leaveGuard} owner={folio.user.id} />,
     imports: <ImportsPage mutate={folio.mutate} />,
