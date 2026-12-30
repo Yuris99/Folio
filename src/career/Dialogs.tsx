@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Modal } from '../components/Modal'
-import { publish, fmtLabels, chosen, fields, grants, groups, lengthOf, titles, validDate, type Plan, type Target, type Entry, type Grant, type Kind, type Saved, type Snapshot } from './model'
+import { publish, fmtLabels, chosen, fields, grants, groups, lengthOf, titles, inputDate, validDate, hasContact, type Plan, type Target, type Entry, type Grant, type Kind, type Saved, type Snapshot } from './model'
 
 import type { CareerSource, CareerFact } from '../types'
 
@@ -17,6 +17,8 @@ export function Editor({initial,save,close,fresh,hasBasic,focusKey,sources,fact,
   }
   const values=e.values
   const list=fields(kind)
+  const resumeFields=['role','target','skills','link','summary']
+  const primary=list.filter(f=>!f.optional||(kind==='basic'&&resumeFields.includes(f.key)))
   const update=(row:Entry)=>{setDrafts({...drafts,[kind]:row});setError('')}
   const change=(key:string,value:string)=>update({...e,values:{...values,[key]:value},checked:e.checked.filter(x=>x!==key)})
   const [lastEnd,setLastEnd]=useState<Partial<Record<Kind,string>>>({})
@@ -34,12 +36,17 @@ export function Editor({initial,save,close,fresh,hasBasic,focusKey,sources,fact,
   },[focusKey])
   function submit(event:FormEvent){
     event.preventDefault()
+    const values={...e.values}
+    for(const f of list){
+      if(f.type==='date'&&values[f.key]&&values[f.key]!==initial.values[f.key])values[f.key]=inputDate(values[f.key])
+    }
     if(!list.some(f=>values[f.key]?.trim()&&f.key!=='proof'&&values[f.key]!=='진행 중'))return setError('아는 칸을 하나 이상 채워 주세요.')
     for(const f of list){
       const v=values[f.key]
       if(f.type==='date'&&v&&!validDate(v)&&!(f.key==='end'&&v==='진행 중'&&!f.optional)){
         if(f.optional)setExtra(true)
-        return setError(f.label+'을 2024-03 또는 2024-03-01처럼 실제 날짜로 적어 주세요.')
+        requestAnimationFrame(()=>document.getElementById('info-field-'+f.key)?.focus())
+        return setError(f.label+'을 확인해 주세요. 연도는 1900~2100년, 날짜는 202603 또는 20260301처럼 적어 주세요.')
       }
     }
     if(values.start&&values.end&&values.end!=='진행 중'){
@@ -56,13 +63,21 @@ export function Editor({initial,save,close,fresh,hasBasic,focusKey,sources,fact,
     const canCheck=!!v.trim()&&v.trim()!=='확인 필요'
     const progress=f.key==='end'&&!f.optional
     const long=f.type==='long'
+    const month=f.type==='date'&&/^\d{6}$/.test(v.trim())?inputDate(v):''
+    const invalidMonth=!!month&&!validDate(month)
     return <div key={f.key} className={'ci-input'+(long?' ci-wide':'')}>
       <div className="ci-line"><label htmlFor={id}>{f.label}{long&&v&&<small> · {lengthOf(v)}자</small>}</label>
         {f.private==='self'?<small>나만 보기</small>:<label className="ci-check"><input type="checkbox" disabled={!canCheck} aria-label={f.label+' 확인함'} checked={canCheck&&e.checked.includes(f.key)} onChange={ev=>update({...e,checked:ev.target.checked?[...e.checked,f.key]:e.checked.filter(k=>k!==f.key)})}/>{canCheck?'확인함':f.optional?'선택':'입력하기'}</label>}
       </div>
       {long?<textarea id={id} rows={2} value={v} onChange={ev=>change(f.key,ev.target.value)}/>
        :f.type==='proof'?<select id={id} value={v} onChange={ev=>change(f.key,ev.target.value)}><option value="">확인 필요</option><option>있음</option><option>없음</option></select>
-       :<input autoComplete="off" id={id} value={v} placeholder={f.type==='date'?'2024-03 또는 2024-03-01':''} disabled={progress&&v==='진행 중'} onChange={ev=>change(f.key,ev.target.value)}/>}
+       :<input autoComplete="off" id={id} value={v} inputMode={f.type==='date'?'numeric':undefined}
+         aria-invalid={invalidMonth||undefined} aria-describedby={month?id+'-month':undefined}
+         placeholder={f.type==='date'?'202403 또는 20240301':''} disabled={progress&&v==='진행 중'} onChange={ev=>change(f.key,ev.target.value)}/>}
+      {month&&<small id={id+'-month'} role="status" className="ci-month">
+        {invalidMonth?'연도 네 자리(1900~2100)와 월을 확인해 주세요.':
+          month.slice(0,4)+'년 '+Number(month.slice(5))+'월로 읽었어요.'} 일까지 쓰려면 20260301처럼 여덟 자리를 적어 주세요.
+      </small>}
       {progress&&<label className="ci-check ci-progress"><input type="checkbox" checked={v==='진행 중'} onChange={ev=>{if(ev.target.checked)setLastEnd({...lastEnd,[kind]:v});change(f.key,ev.target.checked?'진행 중':lastEnd[kind]||'')}}/>진행 중</label>}
     </div>
   }
@@ -83,11 +98,13 @@ export function Editor({initial,save,close,fresh,hasBasic,focusKey,sources,fact,
       {fresh&&duplicate(entries,e)&&<p role="status" className="ci-raw">같은 이름의 기록이 이미 있어요. 새로 추가하기 전에 확인해 주세요.</p>}
       {fact&&<div className="ci-raw"><b>이전 기록 원문 · 확인 필요</b><p>{[fact.period,fact.description,fact.achievements,fact.skills?.join(', ')].filter(Boolean).join('\n')}</p></div>}
       {raw!=null&&<details className="ci-extra"><summary>옮기기 전 원문 보기</summary><pre>{JSON.stringify(raw,null,2)}</pre></details>}
-      <p>모르는 칸은 비워 두세요. 월까지만 알면 연도와 월만 적어도 돼요.</p>
-      <div className="ci-fields">{list.filter(f=>!f.optional).map(field)}</div>
+      <p>{kind==='basic'?'이력서에 쓸 소개와 직무를 적어 두세요. 학력과 경력은 항목별로 추가할 수 있어요.':
+        kind==='essay'?'상황과 내 행동, 그 결과를 나눠서 적어 보세요.':
+        '아는 칸만 채우세요. 날짜는 202403 또는 20240301처럼 숫자만 적어도 돼요.'}</p>
+      <div className="ci-fields">{primary.map(field)}</div>
       <details className="ci-extra" open={extra} onToggle={ev=>setExtra(ev.currentTarget.open)}>
         <summary>{kind==='basic'?'주소·병역 등 추가 정보':'추가 정보와 증빙'} <small>선택</small></summary>
-        <div className="ci-fields">{list.filter(f=>f.optional).map(field)}</div>
+        <div className="ci-fields">{list.filter(f=>!primary.includes(f)).map(field)}</div>
       </details>
       {!!sources.length&&<details className="ci-extra"><summary>근거 자료 연결 · {e.sourceIds?.length||0}건</summary>
         {sources.map(src=><label className="ci-check" key={src.id}><input type="checkbox" checked={!!e.sourceIds?.includes(src.id)} onChange={event=>{
@@ -225,11 +242,9 @@ export function reviewFields(row:Entry){
 }
 
 function ContactNotice({row,pendingOnly=false}:{row:Entry;pendingOnly?:boolean}){
-  const phone=/(?:^|\D)(?:0|\+82[ .-]?)(?:1[016789]|2|[3-6]\d|70)[ .-]?\d{3,4}[ .-]?\d{4}(?!\d)/
-  const email=/[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/i
   const match=reviewFields(row).some(f=>{
     if(f.type!=='long'||(pendingOnly&&row.checked.includes(f.key)))return false
-    return phone.test(row.values[f.key])||email.test(row.values[f.key])
+    return hasContact(row.values[f.key])
   })
   return match?<div className="ci-contact" role="status">설명에 연락처가 있을 수 있어요. 전화번호나 이메일을 확인해 주세요.</div>:null
 }

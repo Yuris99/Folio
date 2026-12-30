@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { EmptyState, PageHead } from '../components/Common';
+import { InterviewPrep } from '../components/InterviewPrep';
 import { InterviewModal } from '../components/InterviewModal';
 import type { Mutation } from '../hooks/useFolio';
 import type { Interview, View, Workspace } from '../types';
@@ -63,6 +64,7 @@ export function InterviewsPage({ workspace: fullWorkspace, navigate, mutate }: {
       <div className="interview-copy">
         <h3>{item.company} · {item.type}</h3>
         <p>{item.role}</p>
+        <InterviewPrep item={item} jobs={workspace.jobs} applications={workspace.applications}/>
         {item.memo && <p className="interview-memo">{item.memo}</p>}
       </div>
       <div className="interview-actions">

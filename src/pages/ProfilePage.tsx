@@ -7,6 +7,7 @@ import { Icon, type IconName } from '../components/Icon'
 import { Modal } from '../components/Modal'
 import { Bot, Companies, Editor, Confirm, Comparison, reviewFields, proposal, duplicate } from '../career/Dialogs'
 import { dateText, fields, fmtLabels, groupOf, groups, emptyFields, recommend, lengthOf, ordered, chosen, publicRecord, type Plan, titles, type Entry, type Format, type Group, type Kind, type Saved } from '../career/model'
+import { CareerFinder } from '../career/CareerFinder'
 import '../career/career.css'
 
 const icons:Record<Group,IconName>={basic:'user',school:'bookmark',work:'briefcase',project:'archive',activity:'calendar',award:'star',certificate:'link',essay:'message'}
@@ -24,6 +25,7 @@ function Cell({row,f,fmt,copy,edit,limit}:{row:Entry; f:ReturnType<typeof fields
  const date=f.type==='date'&&v&&v!=='진행 중'
  const display=date?dateText(v,fmt):v
  const unknownDay=date&&!display
+ const month=unknownDay?dateText(v,0):''
  const desc=['short','long'].includes(f.key)
  const excess=desc&&limit?lengthOf(v)-Number(limit):0
  const best=desc&&recommend(row,limit)===f.key&&excess<=0
@@ -33,11 +35,11 @@ function Cell({row,f,fmt,copy,edit,limit}:{row:Entry; f:ReturnType<typeof fields
      {best&&<b>추천</b>}
      {v&&!row.checked.includes(f.key)&&f.private!=='self'&&<small>확인 필요</small>}
    </div>
-   {v?<div className="ci-line"><span className="ci-value">{unknownDay?dateText(v,0):display}</span>
+   {v?<div className="ci-line"><span className="ci-value">{unknownDay?month||v:display}</span>
      <button type="button" className="ci-copy" aria-label={f.label+' 복사'} disabled={!!unknownDay} onClick={()=>copy(f.label,display)}>복사</button>
    </div>:<button className="ci-missing" onClick={()=>edit(f.key)}>입력하기</button>}
    {date&&v.length===7&&!unknownDay&&<div className="ci-reason">월까지만 확인됨 · 일자 복사 불가</div>}
-   {unknownDay&&<div className="ci-reason">일자를 몰라 일까지 복사할 수 없어요. <button onClick={()=>copy(f.label,dateText(v,0))}>월만 복사</button></div>}
+   {unknownDay&&<div className="ci-reason">{month?<>일자를 몰라 일까지 복사할 수 없어요. <button onClick={()=>copy(f.label,month)}>월만 복사</button></>:'수정에서 날짜를 확인해 주세요.'}</div>}
  </div>
 }
 function reviewReason(row:Entry){
@@ -82,7 +84,7 @@ type Panel='bot'|'company'|'source'|'fallback'|null
 type Props={workspace:Workspace;mutate:Mutation;owner:string;leaveGuard:LeaveGuard}
 export function ProfilePage({workspace,mutate,owner,leaveGuard}:Props){
  const career=useCareer(owner,leaveGuard)
- if(!career.state||!career.snapshot)return <section className="card"><h1>내 정보</h1>
+ if(!career.state||!career.snapshot)return <section className="card"><h1>내 커리어</h1>
    {career.error?<p role="alert">{career.error} <button className="button" onClick={()=>window.location.reload()}>다시 열기</button></p>:'기록을 불러오고 있어요.'}</section>
  return <Book {...{workspace,mutate,career,state:career.state,snapshot:career.snapshot}}/>
 }
@@ -97,6 +99,9 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
  const [skipped,setSkipped]=useState<string[]>([])
  const [firstName,setFirstName]=useState('')
  const starting=state.entries.length===0
+ // 첫 입력 중 다른 종류를 먼저 저장해도 이름을 지우고 다시 쓸 수 있게 한다.
+ const [writingName,setWritingName]=useState(false)
+ const showName=starting||writingName&&!state.entries.some(row=>row.kind==='basic')
  const [only,setOnly]=useState(false)
  const [opened,setOpened]=useState(initialOpen)
  const [tools,setTools]=useState(false)
@@ -183,7 +188,9 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
  }
  function edit(kind:Kind){
    const existing=kind==='basic'&&state.entries.find(e=>e.kind==='basic')
-   setEditing({row:existing||createEntry(kind)})
+   const row=existing||createEntry(kind)
+   if(kind==='basic'&&!existing&&firstName.trim())row.values.name=firstName.trim()
+   setEditing({row})
  }
  function save(entry:Entry){
    const fresh=!state.entries.some(x=>x.id===entry.id)
@@ -195,7 +202,7 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
    const plans=fresh?state.plans.map(p=>applications.some(a=>a.id===p.id)||p.id.startsWith('manual-')?{...p,order:[...p.order,row.id]}:p):state.plans
    if(!persist({...state,entries:rows,plans,none:state.none.filter(g=>g!==id)}))return false
    setEditing(undefined);if(fresh)setOnly(false)
-   setFirstName('')
+   if(row.kind==='basic'){setFirstName('');setWritingName(false)}
    if(!editing?.fromList)focusGroup(id)
    return true
  }
@@ -253,21 +260,32 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
      notify(none?'다시 표시했어요.':'기록은 남기고 빈칸과 봇 응답에서 뺐어요.')
    }
  }
+ const reviewAction=!plan&&reviewCount>0&&<div className="ci-line ci-migration">
+     <p>확인할 기록 {reviewCount}건 · 내용을 확인하면 봇이 다시 읽어요.</p>
+     <button className="button small" disabled={career.dirty||career.busy} onClick={()=>setReview([...pending,...eligible])}>내용 보고 한 번에 확인</button>
+   </div>
+ const botButton=<button className="button ci-bot-button" disabled={career.dirty||career.busy} onClick={()=>setPanel('bot')}><Icon name="sliders" size={16}/>봇에게 보일 정보</button>
+ const templates=!plan&&<div className="ci-templates" role="group" aria-label="이력서 항목 바로 입력">
+     <button type="button" className="button small" onClick={()=>edit('basic')}><Icon name="user" size={16}/>이력서 기본정보</button>
+     <button type="button" className="button small" onClick={()=>edit('activity')}><Icon name="plus" size={15}/>대외활동</button>
+     <button type="button" className="button small" onClick={()=>edit('award')}><Icon name="plus" size={15}/>수상</button>
+   </div>
  return <div className={starting?'ci ci-starting':'ci'}>
    <div className="page-head ci-head"><div>
-     <div className="ci-line"><h1>내 정보</h1>
+     <div className="ci-line"><h1>내 커리어</h1>
        <small role="status" className="ci-sync">{error?'저장 확인 필요':career.dirty||career.busy?'저장 중…':'서버와 동기화됨'}</small></div>
-     <p>{starting?'먼저 이름 한 칸만 적어 보세요.':'지원서에 필요한 칸을 바로 복사하세요.'}</p>
+     <p>{starting?'원하는 양식부터 골라 아는 칸만 채워 보세요.':'지원서에 필요한 칸을 바로 복사하세요.'}</p>
    </div><div className="ci-actions">
      {starting?<button className="button" onClick={()=>setPanel('source')}><Icon name="archive" size={16}/>이전 자료와 원문</button>:<>
-     <button className="button" disabled={career.dirty||career.busy} onClick={()=>setPanel('bot')}><Icon name="sliders" size={16}/>봇에게 보일 정보</button>
+     {botButton}
      <button className="button primary" onClick={()=>setPanel('company')}><Icon name="briefcase" size={17}/>{plan?'회사 바꾸기':'회사별로 고르기'}</button>
      </>}
    </div></div>
-   {!plan&&reviewCount>0&&<div className="ci-line ci-migration">
-     <p>확인할 기록 {reviewCount}건 · 내용을 확인하면 봇이 다시 읽어요.</p>
-     <button className="button small" disabled={career.dirty||career.busy} onClick={()=>setReview([...pending,...eligible])}>내용 보고 한 번에 확인</button>
+   {templates}
+   {!starting&&(!plan||only)&&<div style={{marginBottom:14}}>
+     <CareerFinder key={plan?.id||'all'} book={state} facts={snapshot.facts} plan={plan} copy={copy}/>
    </div>}
+   {reviewAction}
    {!blocked&&!!snapshot.blockedPlans?.length&&<p role="alert" className="ci-raw">{archivedNotice} 다른 기록은 그대로 저장했어요.</p>}
    {snapshot.legacyChanged&&<p className="ci-raw">이전 버전에서 바뀐 자료가 있어요. 추가되거나 달라진 내용은 확인이 필요한 후보로 옮겼어요. 기존 기록은 그대로 남아요.</p>}
    {!plan&&state.pending?.map((item,i)=><section className="card ci-review" key={i}>
@@ -304,8 +322,11 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
    </section>}
    <div className="ci-layout">
     {!starting&&<aside className={'ci-side'+(tools?' ci-show':'')}>
-     <button className="ci-tool-toggle" aria-expanded={tools} onClick={()=>setTools(!tools)}><Icon name="sliders" size={17}/>복사 설정 <span>{fmtLabels[options.format]} · {options.limit?options.limit+'자':'제한 없음'}</span><i className="ci-arrow"/></button>
+     <button className="ci-tool-toggle" aria-expanded={tools} onClick={()=>setTools(!tools)}><Icon name="sliders" size={17}/><b>복사 설정과 도구</b>
+       {reviewAction&&<span className="ci-review-count">확인할 기록 {reviewCount}건</span>}
+       <span className="ci-format-label">{fmtLabels[options.format]} · {options.limit?options.limit+'자':'제한 없음'}</span><i className="ci-arrow"/></button>
      <div className="ci-tools">
+      <div className="ci-folded-actions">{reviewAction}{templates}{botButton}</div>
       <section className="card">
        <h2>복사 설정</h2>
        <div className="ci-setting">날짜 형식</div>
@@ -342,19 +363,19 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
             {!open&&!plan&&<span className="ci-preview">{summary||(!g.rows.length?hints[g.id]:'이름 확인 필요')}{g.rows.length>1?' 외 '+(g.rows.length-1)+'건':''}</span>}</>}
             <i className="ci-arrow"/>
           </button>
-          {!only&&!g.none&&(g.id!=='basic'||(!first&&!starting))&&<button className="ci-add" aria-label={g.title+' 추가'} onClick={()=>edit(g.kinds[0])}><Icon name="plus" size={16}/>추가</button>}
+          {!only&&!g.none&&(g.id!=='basic'||(!first&&!showName))&&<button className="ci-add" aria-label={g.title+' 추가'} onClick={()=>edit(g.kinds[0])}><Icon name="plus" size={16}/>추가</button>}
         </div>
         {g.none&&open&&<div className="ci-empty">빈칸과 봇 미리보기에서 제외했어요. 기록 {g.rows.length}건은 그대로 남아 있어요.<button className="button small" onClick={()=>emptyGroup(g.id,true)}>다시 표시</button></div>}
-        {starting&&g.id==='basic'&&open&&<form className="ci-first" onSubmit={event=>{
+        {showName&&g.id==='basic'&&!plan&&open&&<form className="ci-first" onSubmit={event=>{
           event.preventDefault()
           const name=firstName.trim()
           if(name)save({...createEntry('basic'),values:{name}})
         }}>
          <label htmlFor="ci-first-name">한글 성명</label>
-         <div className="ci-line"><input id="ci-first-name" placeholder="이름 입력" autoComplete="off" value={firstName} onChange={e=>setFirstName(e.target.value)}/>
+         <div className="ci-line"><input id="ci-first-name" placeholder="이름 입력" autoComplete="off" value={firstName} onChange={e=>{setWritingName(true);setFirstName(e.target.value)}}/>
          <button type="submit" className="button primary" disabled={!firstName.trim()}>저장</button></div>
         </form>}
-        {!g.none&&open&&!first&&!(starting&&g.id==='basic')&&<p className="ci-empty">{hints[g.id]}</p>}
+        {!g.none&&open&&!first&&!(showName&&g.id==='basic')&&<p className="ci-empty">{hints[g.id]}</p>}
         {!g.none&&first&&!only&&(plan||(open&&g.rows.length>1))&&<div className="ci-priority">
           <b>먼저 넣을 순서</b>
           {plan&&<label>{g.title} 최대 <input aria-label={g.title+' 개수 제한'} inputMode="numeric" placeholder="제한 없음" value={plan.caps[g.id]??''} onChange={e=>changeCap(g.id,e.target.value)}/>개</label>}
@@ -395,6 +416,6 @@ function Book({workspace,mutate,career,state,snapshot}:Pick<Props,'workspace'|'m
    {panel==='company'&&<Companies state={state} applications={applications} begin={begin} close={close}/>}
    {panel==='source'&&<Sources locked={career.busy||career.dirty} refresh={career.refreshSources} {...{workspace,mutate,snapshot,close}}/>}
    {panel==='fallback'&&<Modal title="직접 복사해 주세요" kicker="클립보드를 사용할 수 없어요" compact onClose={close}><textarea aria-label="복사할 내용" readOnly onFocus={ev=>ev.target.select()} value={fallback}/></Modal>}
-   {notice&&<div className="toast show" role="status">{notice}</div>}
+   {notice&&!editing&&!panel&&!review&&<div className="toast show" role="status">{notice}</div>}
  </div>
 }

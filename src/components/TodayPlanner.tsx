@@ -1,3 +1,5 @@
+import { ExampleTour } from './ExampleTour';
+import { dashboardRecommendations } from '../recommendations';
 import { useMemo, useState } from 'react';
 import type { View, Workspace } from '../types';
 import { dayKey, timeOf, upcomingEvents, type TodayEvent } from '../today';
@@ -33,6 +35,7 @@ export function TodayPlanner({ today, workspace, navigate, addJob }: Props) {
   const next = events.filter(item => item.date.slice(0,10) > key).slice(0,5);
   const focus = onDay.find(item => item.type === 'deadline') || onDay[0] || next[0];
   const newUser = !workspace.jobs.length && !workspace.applications.length && !workspace.interviews.length;
+  const fresh=newUser?dashboardRecommendations(workspace.discovery.items,today.getTime()).length:0;
   const firstDraft = !workspace.applications.length && workspace.jobs.length > 0;
   const tasks = onDay.flatMap(item => {
     const todos = item.step?.todos?.filter(todo => todo.text.trim());
@@ -44,7 +47,7 @@ export function TodayPlanner({ today, workspace, navigate, addJob }: Props) {
   function open(item: TodayEvent, draft = false) {
     if (item.interviewId) return navigate('interviews', {interview:item.interviewId});
     if (!item.application) return navigate('calendar');
-    navigate('applications', { edit:item.application.id, section:draft ? 'memo' : 'process', ...(!draft && item.step?.id && { step:item.step.id }) });
+    navigate('applications', { edit:item.application.id, section:draft ? 'draft' : 'process', ...(!draft && item.step?.id && { step:item.step.id }) });
   }
   const focusDate = focus && new Date(focus.date.slice(0,10) + 'T00:00');
   const due = focus?.type === 'deadline';
@@ -70,10 +73,11 @@ export function TodayPlanner({ today, workspace, navigate, addJob }: Props) {
               <button onClick={() => open(focus, due)}>{due ? (focus.application?.memo?.trim() ? '이어 쓰기' : '지원서 작성') : (focus.interviewId ? '면접 기록 보기' : '전형 보기')} <Chevron /></button>
             </> : <>
               <div className="today-kicker">{newUser ? '첫 지원 준비' : firstDraft ? '저장한 공고 ' + workspace.jobs.length + '건' : '다가오는 일정'}</div>
-              <h2>{newUser ? '공고부터 저장해 보세요' : firstDraft ? '지원서를 작성해 보세요' : '예정된 일정이 없어요'}</h2>
-              <p>{newUser ? '회사명과 직무만 입력해도 시작할 수 있어요.' : firstDraft ? '저장한 공고를 고르면 회사와 직무가 자동으로 채워져요.' : '지원 관리에서 마감일과 전형을 확인해 보세요.'}</p>
+              <h2>{newUser ? (fresh?'새 공고 '+fresh+'건이 있어요':'공고부터 저장해 보세요') : firstDraft ? '지원서를 작성해 보세요' : '예정된 일정이 없어요'}</h2>
+              <p>{newUser ? (fresh?'관심에 저장하고 바로 지원서를 써 보세요.':'회사명과 직무만 입력해도 시작할 수 있어요.') : firstDraft ? '저장한 공고를 고르면 회사와 직무가 자동으로 채워져요.' : '지원 관리에서 마감일과 전형을 확인해 보세요.'}</p>
               <div className={newUser ? 'onboarding-strip' : undefined}>
-                <button onClick={() => newUser ? addJob() : navigate(firstDraft ? 'jobs' : 'applications')}>{newUser ? '공고 저장' : firstDraft ? '공고보관함 열기' : '지원 관리'} <Chevron /></button>
+                <button onClick={() => newUser ? (fresh?navigate('recommendations'):addJob()) : navigate(firstDraft ? 'jobs' : 'applications')}>{newUser ? (fresh?'새 공고 보기':'공고 저장') : firstDraft ? '공고보관함 열기' : '지원 관리'} <Chevron /></button>
+                {newUser&&<ExampleTour/>}
               </div>
             </>}
           </div>

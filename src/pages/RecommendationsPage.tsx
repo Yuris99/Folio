@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { draftLink, interestDecision } from '../applicationFlow';
 import { api } from '../api';
 import { EmptyState, PageHead } from '../components/Common';
 import { DateInput } from '../components/DateInput';
@@ -20,7 +21,7 @@ function sourceLabel(item: DiscoveredJob) {
   return source === 'bot' ? '봇 추천' : source === 'manual' ? '직접 추가' : '이전 수집';
 }
 
-export function RecommendationsPage({ workspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View) => void; mutate: Mutation }) {
+export function RecommendationsPage({ workspace, navigate, mutate }: { workspace: Workspace; navigate: (view: View, params?: Record<string,string>) => void; mutate: Mutation }) {
   const [status, setStatus] = useState<DiscoveryStatus | null>(null);
   const [tab, setTab] = useState<(typeof tabs)[number]>('추천');
   const [query, setQuery] = useState('');
@@ -36,6 +37,7 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
   const [deciding, setDeciding] = useState<{ item: DiscoveredJob; kind: DecisionKind } | null>(null);
   const [deleting, setDeleting] = useState<DiscoveredJob | null>(null);
   const [message, setMessage] = useState('');
+  const [savedId, setSavedId] = useState('');
   const [error, setError] = useState('');
   const items = status?.items || workspace.discovery.items;
   const selected = items.find(item => item.id === selectedId && !item.suppressed);
@@ -74,18 +76,21 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
     .sort((a, b) => sort === 'fit' ? recommendationScore(b) - recommendationScore(a) : sort === 'deadline' ? (a.deadline || '9999').localeCompare(b.deadline || '9999') : (b.publishedAt || b.discoveredAt).localeCompare(a.publishedAt || a.discoveredAt)), [items, query, tab, sort, tagFilter]);
 
   async function perform<T>(label: string, action: () => Promise<T>, success?: (value: T) => void) {
-    setBusy(true); setError(''); setMessage('');
+    setBusy(true); setError(''); setMessage(''); setSavedId('');
     try {
       const result = await mutate(label, action);
-      setStatus(await api.discoveryStatus()); success?.(result);
+      success?.(result);
+      try { setStatus(await api.discoveryStatus()); }
+      catch { setStatus(null); setError('저장했지만 목록을 갱신하지 못했어요. 다시 저장하기 전에 새로고침해 주세요.'); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : '요청을 처리하지 못했습니다.'); }
     finally { setBusy(false); }
   }
 
   function decidePosting(item: DiscoveredJob, value: DecisionPayload) {
-    void perform(value.decision === 'rejected' ? '공고 거절' : '지원 추가', () => api.decideDiscoveredJob(item.id, value), () => {
+    void perform(value.decision === 'rejected' ? '공고 거절' : '지원 추가', () => api.decideDiscoveredJob(item.id, value), result => {
+      if(value.decision==='registered')setSavedId(result.application?.id || '');
       setDeciding(null);
-      if (value.decision === 'rejected' && selectedId === item.id) closePosting();
+      if (selectedId === item.id) closePosting();
       setMessage(value.decision === 'rejected' ? '거절함으로 옮겼습니다. 거절 이유는 거절함에 남고, 거기서 되돌릴 수 있습니다.' : '지원 관리에 \'관심\' 단계로 추가했습니다. 공고와 추천 사유·평가도 함께 옮겼습니다.');
     });
   }
@@ -121,8 +126,8 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
     const cls = inDetail ? 'button ' : '';
     const label = `${item.company || '회사 미상'} · ${item.title}`;
     if (item.hidden) return <button className={inDetail ? 'button' : ''} disabled={busy} onClick={() => restorePosting(item)}>거절 취소</button>;
-    if (isRegistered(item) && item.applicationId) return <button className={`${cls}decision-done-link`} onClick={() => navigate('applications')}>✓ 지원 관리에서 보기 →</button>;
-    const add = <button className={`${cls}${inDetail ? 'primary' : 'decision-register'}`} disabled={busy || isClosed(item)} aria-label={`${label} 지원 관리에 추가`} onClick={() => { setError(''); setDeciding({ item, kind: 'registered' }); }}>지원 추가</button>;
+    if (isRegistered(item) && item.applicationId) return <button className={`${cls}decision-done-link`} onClick={() => navigate('applications', {edit:item.applicationId!,section:'memo'})}>지원서 보기 →</button>;
+    const add = <button className={`${cls}${inDetail ? 'primary' : 'decision-register'}`} disabled={busy || isClosed(item)} aria-label={label+(inDetail?' 관심 저장 옵션':' 관심 저장')} onClick={() => { setError(''); if(inDetail)setDeciding({ item, kind:'registered' }); else decidePosting(item,interestDecision); }}>{inDetail?'관심 저장 옵션':'관심 저장'}</button>;
     if (isRegistered(item)) return add;
     return <><button className={`${cls}discovery-delete`} disabled={busy} aria-label={`${label} 거절`} onClick={() => { setError(''); setDeciding({ item, kind: 'rejected' }); }}>거절</button>{add}</>;
   }
@@ -138,7 +143,7 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
       }}>관심 기업 {workspace.watchCompanies.length}곳 {watchOpen ? '접기' : '관리'}</button>
       {watchOpen && <WatchCompanies workspace={workspace} navigate={navigate} mutate={mutate} openPosting={setSelectedId} />}
     </section>
-    {message && <p className="discovery-notice" role="status">{message}</p>}
+    {message && <p className="discovery-notice" role="status">{message} {savedId && <button className="button small" onClick={()=>navigate('applications',draftLink(savedId))}>지원서 작성</button>}</p>}
     {error && !deciding && !adding && !deleting && <p className="discovery-notice error" role="alert">{error}</p>}
     <div className="discovery-toolbar"><div className="section-tabs discovery-tabs">{tabs.map(value => <button key={value} className={tab === value ? 'active' : ''} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}<small>{eligible.filter(item => matchesRecommendationTab(item, value)).length}</small></button>)}</div><label className="application-search"><span aria-hidden="true">⌕</span><input aria-label="추천 공고 검색" placeholder="회사·직무·사유 검색" value={query} onChange={event => setQuery(event.target.value)} /></label><select aria-label="추천 공고 정렬" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">최근 추가순</option><option value="fit">추천순</option><option value="deadline">마감 임박순</option></select></div>
     {(tabTags.length > 0 || tagFilter) && <div className="tag-filter" role="group" aria-label="태그로 거르기"><span>태그</span>{tagFilter && !tagCounts.has(tagFilter) && <button className="active" aria-pressed onClick={() => setTagFilter('')}>#{tagFilter} 0</button>}{tabTags.map(([tag, count]) => <button key={tag} className={tagFilter === tag ? 'active' : ''} aria-pressed={tagFilter === tag} onClick={() => setTagFilter(tagFilter === tag ? '' : tag)}>#{tag} <small>{count}</small></button>)}{tagFilter && <button className="tag-filter-clear" onClick={() => setTagFilter('')}>× 거르기 해제</button>}</div>}

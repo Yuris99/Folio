@@ -76,9 +76,18 @@ export function emptyFields(e:Entry) {return fields(e.kind).filter(f=>!f.optiona
 export const lengthOf=(s:string)=>Array.from(s||'').length
 export const fmtLabels=['2024.03','2024-03-01','20240301'] as const
 
+// 직접 입력한 날짜만 정리한다. 원본 자료나 이미 저장한 값은 바꾸지 않는다.
+export function inputDate(raw:string) {
+  const value=raw.trim()
+  const parts=/^(\d{4})([./-]?)(\d{2})(?:\2(\d{2}))?$/.exec(value)
+  if(!parts)return value
+  const normalized=[parts[1],parts[3],parts[4]].filter(Boolean).join('-')
+  return validDate(normalized)?normalized:value
+}
 export function validDate(v:string) {
   if(!/^[1-9]\d{3}-(0[1-9]|1[0-2])(-\d{2})?$/.test(v))return false
   const [y,m,d]=v.split('-').map(Number)
+  if(y<1900||y>2100)return false
   return v.length===7 || (d>0 && d<=new Date(Date.UTC(y,m,0)).getUTCDate())
 }
 export function dateText(v:string,fmt:Format):string {
@@ -88,8 +97,8 @@ export function dateText(v:string,fmt:Format):string {
   if(v.length===7)return ''
   return fmt===1?v:v.replaceAll('-','')
 }
-export function recommend(e:Entry,limit:string) {
-  const list=['short','long'].filter(k=>e.values[k]?.trim()).sort((a,b)=>lengthOf(e.values[b])-lengthOf(e.values[a]))
+export function recommend(e:Entry,limit:string,allowed:(key:string)=>boolean=()=>true) {
+  const list=['short','long'].filter(k=>e.values[k]?.trim()&&allowed(k)).sort((a,b)=>lengthOf(e.values[b])-lengthOf(e.values[a]))
   return list.find(k=>!limit||lengthOf(e.values[k])<=Number(limit))||list.at(-1)
 }
 // 배열 순서가 사용자가 지정한 우선순위다. 지원을 새로 만들 때 기본 순서를 복사한다.
@@ -148,4 +157,63 @@ export function publish(book:Saved,plan?:Plan,allow:Grant[]=[],facts:CareerFact[
     return Object.keys(values).length?[{id:row.id,kind:row.kind,group,priority,fields:values}]:[]
   })
   return {version:2,records}
+}
+
+// 공개 칸에 직접 적은 연락처에 대한 보조 검사. 비공개 칸은 내용과 관계없이 제외한다.
+export function hasContact(raw:string){
+  const text=raw.normalize('NFKC')
+  return /[\w.+-]{1,64}@[\w.-]{1,253}\.[a-z]{2,}/i.test(text)||
+    /(?:^|\D)(?:(?:0|\+82[ .-]?)(?:1[016789]|2|[3-6]\d|70)\)?[ .-]?\d{3,4}|1[568]\d{2})[ .-]?\d{4}(?!\d)/.test(text)||
+    /(?:카카오톡|카톡|kakao(?:talk)?|telegram|텔레그램)\s*(?:id|아이디)?\s*[:：@]\s*\S/i.test(text)
+}
+
+// 확인 전 값은 개인 복사에만 쓴다. 초안은 검색·미리보기·묶음 선택 전부터 같은 범위를 적용한다.
+export function careerSnippets(book:Saved, facts:CareerFact[], plan?:Plan, target:'copy'|'draft'='copy') {
+  const visible=publicRecord(facts)
+  const {format,limit}=plan||book
+  return chosen(book,plan).filter(visible).flatMap(row=>{
+    const skipped:string[]=[]
+    const draft=target==='draft'
+    const confirmed=(key:string)=>!draft||row.checked.includes(key)
+    const containsContact=(key:string)=>draft&&hasContact(row.values[key])
+    const description=recommend(row,limit,key=>confirmed(key)&&!containsContact(key))
+    const parts=fields(row.kind).flatMap(field=>{
+      const {key,label}=field
+      if(field.private||['techRecord','related'].includes(key))return []
+      const raw=row.values[key]?.trim()
+      if(!raw||raw==='확인 필요'||!confirmed(key))return []
+      if(containsContact(key)){
+        skipped.push(label+' · 연락처 의심')
+        return []
+      }
+      if(['short','long'].includes(key)&&description!==key)return []
+      const value=field.type==='date'?dateText(raw,format):raw
+      if(!value||key===description&&limit&&lengthOf(value)>Number(limit)){
+        skipped.push(field.type==='date'?label+' · '+(dateText(raw,0)||'날짜 확인 필요'):label+' · 글자 수 초과')
+        return []
+      }
+      return [{label,value,checked:row.checked.includes(key)}]
+    })
+    if(!parts.length)return []
+    const title=titles[row.kind]
+    const text=parts.map(p=>p.label+'  '+p.value).join('\n')
+    const keywords=[title,row.kind==='activity'?'대외활동':'',text].join(' ')
+    return [{id:row.id,title,text,keywords,skipped,unchecked:parts.some(p=>!p.checked),
+      contact:hasContact(text)}]
+  })
+}
+export function matchesSnippet(keywords:string,query:string){
+  const normalize=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[\s./-]/g,'')
+  const haystack=normalize(keywords)
+  return query.trim().split(/\s+/).every(term=>haystack.includes(normalize(term)))
+}
+export function appendSnippet(draft:string,text:string){
+  return draft+(draft&&!draft.endsWith('\n')?'\n':'')+text
+}
+
+type Excerpt = {id:string;text:string}
+// 선택 당시 미리 본 값과 같은 항목만 남긴다. 현재 지원의 순서로 조합한다.
+export function selectedText(rows:Excerpt[], marked:Excerpt[]){
+  const seen=new Map(marked.map(row=>[row.id,row.text]))
+  return rows.filter(row=>seen.get(row.id)===row.text)
 }

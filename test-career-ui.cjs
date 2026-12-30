@@ -172,6 +172,7 @@ test('실제 화면 · 두 창, 재시도, 항목 순서와 지원별 제한, �
   await press(dialog,'저장');await saved(p);
   const email=async()=> (await bot({format:'fields',includeContact:true})).records.find(r=>r.kind==='basic')?.fields.email;
   assert.equal(await email(),undefined);
+  await p.locator('.ci-tool-toggle').click();
   await press(p,'봇에게 보일 정보');await dialog.getByLabel('연결 키',{exact:true}).selectOption('demoa');
   await dialog.getByLabel('연락처 · 전화와 이메일').check();
   await press(dialog,'선택한 정보 1시간 허용');await saved(p);
@@ -358,6 +359,7 @@ test('다른 창의 보관, 가져오기, 공개할 칸 확인, 원본·기록 �
     for(const colorScheme of ['light','dark']){
       await p.setViewportSize({width,height:900});await p.emulateMedia({colorScheme});
       assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      if(width<=390&&!await button(p,'내용 보고 한 번에 확인').isVisible())await p.locator('.ci-tool-toggle').click();
       await press(p,'내용 보고 한 번에 확인');
       assert.equal(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
       await press(dialog,'취소');
@@ -661,6 +663,7 @@ test('묶음 확인 · 7건 확인 후 남은 30건, 선택 해제와 실패 후
   await p.reload();await saved(p);
   await p.locator('#ci-project .ci-group-label').click();
   assert.match(await p.locator('#ci-project .ci-record').nth(2).locator('.ci-flag').innerText(),/확인 필요/);
+  await p.locator('.ci-tool-toggle').click();
   await review.click();
   assert.equal(await boxes.count(),1);
   assert.match(await dialog.innerText(),/산책길 지도 3/);
@@ -795,6 +798,7 @@ test('커리어 보완 · 폰에서 확인창을 닫았다 다시 열면 체크�
   assert.equal((await call()).book.entries.length,0);
   await save.click();await saved(p);
   assert.deepEqual((await call()).book.entries.map(r=>r.factId),['term1']);
+  await p.locator('.ci-tool-toggle').click();
   await review.click();assert.equal(await boxes.count(),1);
   assert.equal(await boxes.first().isChecked(),true);
 });
@@ -868,4 +872,90 @@ test('검수 보완 · 저장 충돌 후 최신 기록을 열어도 뺀 체크�
   await save.click();await saved(p);
   assert.deepEqual((await records()).map(r=>r.fields.name),['최신 지도']);
   await review.click();assert.equal(await skipped.isChecked(),true);
+});
+
+test('수상일을 추측하지 않고 이름을 다시 쓸 수 있으며 폰의 빠른 양식은 도구에 접힌다', async t=>{
+  const {p,call,open,dialog}=await bulkPage(t,reviewData());
+  await p.setViewportSize({width:390,height:844});
+  await open();
+  const name=p.locator('#ci-first-name');
+  await name.fill('가');
+  const templates=p.getByRole('group',{name:'이력서 항목 바로 입력'});
+  await press(templates,'수상');
+  await dialog.getByLabel('상 이름',{exact:true}).fill('별빛상');
+  const date=dialog.getByLabel('수상일',{exact:true});
+  for(const value of ['260301','251201']){
+    await date.fill(value);
+    await press(dialog,'저장');
+    await dialog.getByRole('alert').filter({hasText:'1900~2100'}).waitFor();
+    assert.equal(await date.inputValue(),value);
+    assert.equal(await date.getAttribute('aria-invalid'),'true');
+    assert.equal((await call()).book.entries.length,0);
+  }
+  await date.fill('200301');
+  await date.press('Tab');
+  assert.equal(await date.getAttribute('aria-invalid'),null);
+  await dialog.getByText(/2003년 1월로 읽었어요/).waitFor();
+  await press(dialog,'저장');await saved(p);
+  assert.equal((await call()).book.entries[0].values.start,'2003-01');
+  assert.equal(await name.inputValue(),'가');
+  await name.fill('');
+  await name.fill('가상 지원자');
+  await press(p.locator('.ci-first'),'저장');await saved(p);
+  assert.equal((await call()).book.entries.find(e=>e.kind==='basic').values.name,'가상 지원자');
+  for(const width of [320,390,760]){
+    await p.setViewportSize({width,height:844});
+    assert.equal(await p.locator('.ci-head button:visible').count(),1);
+    assert.ok(!await button(p,'내용 보고 한 번에 확인').isVisible());
+    assert.match(await p.locator('.ci-tool-toggle').innerText(),/확인할 기록/);
+    assert.ok((await p.locator('#ci-basic').boundingBox()).y<300);
+    assert.ok(await button(p,'회사별로 고르기').isVisible());
+    assert.equal(await p.locator('.ci-templates:visible').count(),0);
+    assert.ok(await p.getByLabel('커리어 기록 검색').isVisible());
+    await p.locator('.ci-tool-toggle').click();
+    assert.ok(await button(templates,'수상').isVisible());
+    assert.ok(await button(p,'봇에게 보일 정보').isVisible());
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await p.locator('.ci-tool-toggle').click();
+  }
+  await p.setViewportSize({width:1440,height:960});
+  assert.ok(await button(templates,'수상').isVisible());
+});
+
+test('초안에 넣기 전에 봇이 읽을 문구를 보여 주고 단건·묶음 모두 확인한 공개 값만 저장',async t=>{
+  const w=reviewData();
+  w.applications[0].memo='첫 문단';
+  w.careerBook={version:2,entries:[
+    {id:'profile',kind:'basic',checked:['name','phone','address','military'],values:{name:'별이',phone:'비공개번호',address:'비공개주소',military:'비공개병역'}},
+    {id:'activity1',kind:'activity',checked:['name','result'],values:{name:'별빛 봉사',role:'미확인역할',short:'문의 010-0000-0000',result:'문의 (02)123-4567'}},
+    {id:'hide',kind:'award',private:true,checked:['name'],values:{name:'비공개상'}}
+  ],plans:[],none:[],grants:[],until:0,format:1,limit:''};
+  const {p,origin,bot}=await bulkPage(t,w);
+  const readDraft=async()=> (await bot({section:'applications',id:'a0'},'folio_get')).memo;
+  await p.goto(origin+'/?view=applications');
+  await press(p.locator('.app-card[data-application=a0]'),'지원서 작성');
+  const form=p.locator('.application-form'), finder=form.locator('.career-find');
+  const memo=form.locator('[name=memo]');
+  await press(form,'커리어에서 가져오기');
+  await finder.locator('article').first().waitFor();
+  assert.doesNotMatch(await finder.innerText(),/비공개번호|비공개주소|비공개병역|비공개상|미확인역할|0000|4567/);
+  const row=finder.locator('article').filter({hasText:'별빛 봉사'});
+  assert.match(await row.innerText(),/연결한 봇도/);
+  await press(row,'초안에 넣기');
+  const single='첫 문단\n활동명  별빛 봉사';
+  assert.equal(await memo.inputValue(),single);
+  await press(form,'커리어에서 가져오기');
+  await finder.getByLabel('커리어 기록 검색').fill('미확인역할');
+  await finder.getByText(/검색 결과가 없어요/).waitFor();
+  await press(finder,'지우기');
+  await press(row,'같이 담기');
+  await press(finder.locator('article').filter({hasText:'별이'}),'같이 담기');
+  const bundle=finder.locator('.snippet-bundle');
+  assert.match(await bundle.innerText(),/연결한 봇도/);
+  const text='한글 성명  별이\n\n활동명  별빛 봉사';
+  assert.equal(await bundle.locator('p').textContent(),text);
+  await press(bundle,'2건 초안에 넣기');
+  assert.equal(await readDraft(),'첫 문단');
+  await press(form,'저장');await form.waitFor({state:'detached'});
+  assert.equal(await readDraft(),single+'\n'+text);
 });

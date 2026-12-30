@@ -3646,3 +3646,44 @@ input, textarea, select { color: var(--text); }
 @media (max-width: 680px) {
   .app-card-actions .delete-job, .job-vault-card .delete-job { min-height: 40px; }
 }
+
+.home-recommendation-message {flex-wrap:wrap;gap:10px;overflow-wrap:anywhere}
+.home-recommendation-message .button,.discovery-notice .button {min-height:40px}
+.app-card-cell .draft-link,.app-card-cell .interview-shortcut {justify-self:start;min-height:40px;height:auto;white-space:normal;font-size:13px}
+.app-card-cell .draft-link {margin-top:6px;color:var(--accent-text);border-color:var(--accent-line)}
+@media(max-width:760px) {
+ .app-card-cell>.advance-step,.app-card-cell .document-result-chip {min-height:40px;height:auto;white-space:normal}
+ .app-card-cell>.advance-step {padding:6px 8px}
+ .home-rl-actions button,.rl-actions .decision-register {min-height:42px}
+}
+
+.interview-copy>.button {min-height:40px;margin:8px 0}
+.interview-prep {overflow-wrap:anywhere;line-height:1.65}
+.interview-prep summary {cursor:pointer;color:var(--accent-text);font-weight:700;padding:12px 0}
+.interview-prep details {border-block:1px solid var(--line)}
+.interview-prep details p {white-space:pre-wrap}
+.interview-prep ol {padding-inline-start:1.4em}
+.interview-prep li+li {margin-top:12px}
+
+/* 좁은 화면에서 첫 지원의 작성·접수 버튼까지 보이도록 요약을 줄인다. */
+@media(max-width:760px) {
+ .app-pass-rate {display:flex;min-height:44px;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px}
+ .app-pass-rate>strong {font-size:18px}
+ .app-pass-rate>strong small {font-size:12px}
+ .app-pass-rate .app-pass-bar {display:none}
+ .app-pass-rate .app-pass-detail {font-size:12px}
+ .app-status-tabs {padding:3px;gap:2px}
+ .app-status-tabs button {display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:5px 2px}
+ .app-status-tabs b {font-size:15px}
+ .app-status-tabs span {font-size:12px}
+ .app-card-cell .button.small.draft-link {height:auto;min-height:42px}
+ .app-card-cell button {scroll-margin-block:80px}
+ .app-card:not(:has(.priority-score)) {gap:8px}
+ .app-card:not(:has(.priority-score)) .app-card-badges {min-height:0}
+ .app-card:not(:has(.priority-score)) .app-card-title {display:grid;gap:4px}
+ .app-card:not(:has(.priority-score)) .app-card-title small {margin:0}
+}
+.interview-prep h3 {margin:18px 0 8px}
+.interview-prep h4 {margin:12px 0 4px}
+.interview-prep details {margin:16px 0;padding:0 0 8px}
+.interview-prep p {margin:4px 0}
