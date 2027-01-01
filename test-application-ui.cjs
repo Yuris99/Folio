@@ -48,6 +48,7 @@ before(async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   page = await context.newPage();
   page.setDefaultTimeout(5000);
+  await page.route('**/__keep__', route => route.fallback());
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin === origin) return route.continue();
