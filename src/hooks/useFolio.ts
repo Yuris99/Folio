@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, ApplicationConflict, UnconfirmedApplication } from '../api';
+import { api, ApiError, ApplicationConflict, DecisionConflict, UnconfirmedApplication } from '../api';
 import { emptyWorkspace, normalizeWorkspace } from '../defaults';
 import type { Application, User, Workspace } from '../types';
 
@@ -143,6 +143,12 @@ export function useFolio() {
         const latest = await refreshAfterWrite();
         if (!latest) setRefreshFailed('unknown');
         setSyncState(latest && cause.matches(latest) ? '저장 내용 확인 완료' : '저장 여부 확인 필요');
+        throw cause;
+      }
+      if (cause instanceof DecisionConflict) {
+        // The recommendation page or its open dialog shows the conflict inline.
+        const latest = await refreshAfterWrite();
+        setSyncState(latest ? '추천 공고 변경됨' : '추천 목록 새로고침 필요');
         throw cause;
       }
       if (cause instanceof ApplicationConflict) {

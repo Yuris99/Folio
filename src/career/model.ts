@@ -162,9 +162,28 @@ export function publish(book:Saved,plan?:Plan,allow:Grant[]=[],facts:CareerFact[
 // 공개 칸에 직접 적은 연락처에 대한 보조 검사. 비공개 칸은 내용과 관계없이 제외한다.
 export function hasContact(raw:string){
   const text=raw.normalize('NFKC')
-  return /[\w.+-]{1,64}@[\w.-]{1,253}\.[a-z]{2,}/i.test(text)||
-    /(?:^|\D)(?:(?:0|\+82[ .-]?)(?:1[016789]|2|[3-6]\d|70)\)?[ .-]?\d{3,4}|1[568]\d{2})[ .-]?\d{4}(?!\d)/.test(text)||
-    /(?:카카오톡|카톡|kakao(?:talk)?|telegram|텔레그램)\s*(?:id|아이디)?\s*[:：@]\s*\S/i.test(text)
+  if(/[\w.+-]{1,64}@[\w.-]{1,253}\.[a-z]{2,}/i.test(text)||
+    /(?:^|\D)(?:0|\+82[ .-]?)(?:1[016789]|2|[3-6]\d|70)\)?[ .-]?\d{3,4}[ .-]?\d{4}(?!\d)/.test(text))return true
+
+  // 대표번호와 모양이 같은 인원·연도 범위만 건너뛴다. 같은 칸의 다른 번호도 계속 검사한다.
+  for(const m of text.matchAll(/(?<!\d)1[568]\d{2}[ .-]?\d{4}(?!\d)/g)){
+    const before=text.slice(Math.max(0,m.index-24),m.index)
+    const after=text.slice(m.index+m[0].length)
+    const range=m[0].includes('-')&&/^(?:명|년)(?=$|[\s.,·/()])/.test(after)
+    if(!range||/(?:전화|문의|연락|대표|고객센터|콜센터|tel|fax)/i.test(before))return true
+  }
+  // ID·@ 표기와 불확실한 값은 계속 가린다. 콜론 뒤 한글 작업 설명만 예외다.
+  for(const m of text.matchAll(/(?:카카오톡|카톡|kakao(?:talk)?|telegram|텔레그램)\s*(id|아이디)?\s*([:@])\s*(?=\S)/gi)){
+    if(m[1]||m[2]==='@')return true
+    const value=text.slice(m.index+m[0].length)
+    if(/(?:^|\s)@[a-z\d_]/i.test(value))return true
+    const description=/^[가-힣]+(?:[ \t]+[가-힣]+)*[ \t]+(?:개발|제작|구현|설계|운영)\.?[ \t]*(?:\r?\n|$)/.exec(value)
+    if(!description)return true
+    // 허용한 설명 바로 뒤에 아이디만 따로 쓴 경우도 같은 칸에서 제외한다.
+    const next=value.slice(description[0].length).trimStart().split(/\r?\n/,1)[0].trimEnd()
+    if(/^(?=[\w.-]*[a-z])[\w.-]+$/i.test(next)||/^(?:아이디|id)(?:\s*[:=]\s*|\s+)[\w가-힣.-]+$/i.test(next))return true
+  }
+  return false
 }
 
 // 확인 전 값은 개인 복사에만 쓴다. 초안은 검색·미리보기·묶음 선택 전부터 같은 범위를 적용한다.

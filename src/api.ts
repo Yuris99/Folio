@@ -1,3 +1,4 @@
+import type { DecisionPayload } from './applicationFlow';
 import type { WatchCompany, PostingRecommendation, PostingCompanyInfo, PostingDetails, PostingFacts, Application, ApplicationPayload, Attachment, CareerSource, DiscoveredJob, DiscoveryStatus, Interview, Job, User, Workspace } from './types';
 
 // 새 지원에서는 기존 공고의 마감과 URL을 유지하려고 두 필드를 생략할 수 있습니다.
@@ -19,6 +20,7 @@ export class ApiError extends Error {
 }
 
 export class ApplicationConflict extends ApiError {}
+export class DecisionConflict extends ApiError {}
 
 type ApplicationVersion = Pick<Application, 'id' | 'updatedAt'>;
 function applicationPath(item: ApplicationVersion, suffix = '') {
@@ -61,6 +63,9 @@ async function request<T>(path: string, options: RequestInit = {}, timeoutMs = r
     const body = response.status === 204 ? null : await response.json().catch(() => null) as { data?: T; message?: string } | null;
     if (response.status === 409 && path.startsWith('/applications/') && path.includes('?expectedUpdatedAt=')) {
       throw new ApplicationConflict(body?.message || '지원 기록이 바뀌었습니다.', 409, body);
+    }
+    if (response.status === 409 && path.startsWith('/discovery/postings/')) {
+      throw new DecisionConflict(body?.message || '공고가 바뀌었습니다.', 409, body);
     }
     if (!response.ok) throw new ApiError(body?.message || '요청을 처리하지 못했습니다.', response.status, body);
     return (body?.data ?? body) as T;
@@ -116,8 +121,10 @@ export const api = {
   // Keep the collected identity as a tombstone so the next collection cannot revive it.
   deleteDiscoveredJob: (id: string) => request<void>(`/discovery/postings/${id}`, { method: 'DELETE' }),
   setDiscoveredJobTags: (id: string, tags: string[]) => request<DiscoveredJob>(`/discovery/postings/${id}`, json('PATCH', { tags })),
-  restoreDiscoveredJob: (id: string) => request<DiscoveredJob>(`/discovery/postings/${id}`, json('PATCH', { hidden: false })),
-  decideDiscoveredJob: (id: string, payload: { decision: 'registered' | 'rejected'; reasons: string[]; note: string }) => request<{ posting: DiscoveredJob; job: Job | null; application: Application | null }>(`/discovery/postings/${id}/decision`, json('POST', payload)),
+  restoreDiscoveredJob: (item: DiscoveredJob) => request<DiscoveredJob>(`/discovery/postings/${item.id}`,
+    json('PATCH', { hidden: false, expectedDecidedAt: item.decision?.decidedAt || '' })),
+  decideDiscoveredJob: (item: DiscoveredJob, payload: DecisionPayload) => request<{ posting: DiscoveredJob; job: Job | null; application: Application | null }>(
+    `/discovery/postings/${item.id}/decision`, json('POST', { ...payload, expectedDecidedAt: item.decision?.decidedAt || '' })),
   createWatchCompany: (payload: WatchCompanyPayload) => request<WatchCompany>('/watch-companies', json('POST', payload)),
   updateWatchCompany: (id: string, payload: Partial<WatchCompanyPayload>) => request<WatchCompany>(`/watch-companies/${id}`, json('PATCH', payload)),
   deleteWatchCompany: (id: string) => request<void>(`/watch-companies/${id}`, { method: 'DELETE' }),

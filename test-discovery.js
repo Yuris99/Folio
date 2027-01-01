@@ -138,3 +138,38 @@ test('삭제 보완 · 제목 없는 옛 주소는 무시하고 옛 출처 기�
   assert.equal(d.isDeletedPosting(state, raw({ externalId:'old', url:'https://example.org/new' })), true);
   assert.deepEqual(state,before);
 });
+
+test('결정 시각이 없는 숨긴 추천과 같은 시각의 연속 수정도 보호한다',()=>{
+  const w=workspace(), item=raw();
+  item.hidden=true;
+  assert.throws(()=>d.decidePosting(w,item,{decision:'registered'}),/POSTING_REJECTED/);
+  assert.deepEqual([w.jobs,w.applications],[[],[]]);
+  item.hidden=false;
+  item.decision={kind:'registered',reasons:['이전 이유'],note:'본문',decidedAt:'2098-01-01T00:00:00.000Z'};
+  const edit={decision:'registered',expectedDecidedAt:item.decision.decidedAt,replaceDetails:true,reasons:[],note:'본문'};
+  d.decidePosting(w,item,edit);
+  assert.deepEqual([w.jobs,w.applications],[[],[]]);
+  assert.deepEqual(item.decision.reasons,[]);
+  assert.ok(item.decision.decidedAt>edit.expectedDecidedAt);
+  assert.throws(()=>d.decidePosting(w,item,{...edit,note:''}),/DECISION_CHANGED/);
+  assert.equal(item.decision.note,'본문');
+});
+
+test('같은 관심 요청은 보관한 지원을 다시 만들지 않고 잘못된 시각이나 숨김을 무시하지 않는다',()=>{
+  const w=workspace(), item=d.mergePosting(d.ensureDiscovery(w).items,raw()).item;
+  const decision='registered';
+  const {job,application}=d.decidePosting(w,item,{decision});
+  application.status='전형 진행';
+  application.memo='작성 중인 지원서';
+  w.archivedApplications.push(w.applications.pop());
+  const before=structuredClone(w);
+  for(const expectedDecidedAt of ['',undefined,item.decision.decidedAt]){
+    const result=d.decidePosting(w,item,{decision,expectedDecidedAt});
+    assert.equal(result.job.id,job.id);
+    assert.equal(result.application,null);
+  }
+  assert.throws(()=>d.decidePosting(w,item,{decision,expectedDecidedAt:0}),/INVALID_DECISION_TIME/);
+  assert.deepEqual(w,before);
+  item.hidden=true;
+  assert.throws(()=>d.decidePosting(w,item,{decision,expectedDecidedAt:''}),/POSTING_REJECTED/);
+});
