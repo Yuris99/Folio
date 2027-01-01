@@ -2102,3 +2102,93 @@ test('삭제 보완 · 닫은 확인창의 늦은 목록 갱신이 다른 공고
   assert.equal(new URL(page.url()).searchParams.get('job'),other.id);
   assert.equal(await editor.getByLabel('공고 내용').inputValue(),'아직 저장할 수 없는 초안');
 });
+
+test('390px 추천 · 다른 기기가 먼저 거절하면 관심 저장을 멈추고 이유를 직접 수정할 수 있다', async()=>{
+  await page.setViewportSize({width:390,height:844});
+  const item=await api('discovery/postings',{company:'가상달숲',title:'편집자',url:'https://example.org/moon-forest',deadline:'2099-12-30'});
+  const path='discovery/postings/'+item.id+'/decision';
+  const read=async()=>(await api('discovery/status')).items.find(p=>p.id===item.id);
+  const [status]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/discovery/status')),
+    page.goto(origin+'/?view=recommendations')
+  ]);
+  await status.finished();
+  const saveInterest=page.getByRole('button',{name:'가상달숲 · 편집자 관심 저장',exact:true});
+  await saveInterest.waitFor();
+  const {posting}=await api(path,{decision:'rejected',reasons:['근무 지역'],note:'통근 시간'});
+  const [response]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(path)),saveInterest.click()]);
+  assert.equal(response.status(),409);
+  await page.locator('.discovery-notice.error').filter({hasText:'다른 기기에서 거절했어요'}).waitFor();
+  assert.equal(await page.getByRole('alert').filter({hasText:'다른 기기에서 거절했어요'}).count(),1);
+  assert.deepEqual((await read()).decision,posting.decision);
+  assert.equal((await read()).applicationId,'');
+  await page.getByRole('button',{name:/^거절함/}).first().click();
+  const row=page.locator('.rl-item').filter({hasText:item.company});
+  await row.locator('.rl-main').click();
+  await page.getByRole('button',{name:'이유 수정',exact:true}).click();
+  const form=page.locator('.decision-form');
+  assert.equal(await form.getByLabel('자세한 이유').inputValue(),'통근 시간');
+  await form.getByRole('button',{name:'근무 지역',pressed:true}).click();
+  await form.getByLabel('자세한 이유').fill('');
+  await form.getByRole('button',{name:'수정 저장'}).click();
+  await form.waitFor({state:'detached'});
+  const updated=await read();
+  assert.deepEqual([updated.hidden,updated.decision.reasons,updated.decision.note],[true,[],'']);
+  await row.getByRole('button',{name:'거절 취소'}).click();
+  await row.waitFor({state:'detached'});
+  await page.locator('.discovery-tabs button').first().click();
+  await saveInterest.click();
+  await saveInterest.waitFor({state:'detached'});
+  assert.ok((await read()).applicationId);
+});
+
+test('홈에서 거절한 뒤 다른 기기가 이유를 바꾸면 예전 되돌리기로 지우지 않는다',async()=>{
+  const item=await api('discovery/postings',{company:'가상아침',title:'기획자',url:'https://example.org/fictional-sun',deadline:'2099-11-30'});
+  await page.goto(origin+'/?view=home');
+  const home=page.locator('.home-recommendations');
+  await home.getByRole('button',{name:'가상아침 · 기획자 거절'}).click();
+  await page.getByRole('button',{name:'거절하기',exact:true}).click();
+  const undo=home.getByRole('button',{name:'되돌리기'});
+  await undo.waitFor();
+  const {posting}=await api('discovery/postings/'+item.id+'/decision',{decision:'rejected',note:'다른 기기의 의견'});
+  await undo.click();
+  await home.getByRole('alert').filter({hasText:'다른 기기에서 공고'}).waitFor();
+  const current=(await api('discovery/status')).items.find(p=>p.id===item.id);
+  assert.equal(current.hidden,true);
+  assert.deepEqual(current.decision,posting.decision);
+  assert.equal(await undo.count(),0);
+});
+
+test('이미 연 이유 수정 창에서는 다른 기기의 새 이유를 지우지 않고 입력한 글도 남긴다',async()=>{
+  const item=await api('discovery/postings',{company:'가상호수',title:'번역',url:'https://example.org/fictional-lake'});
+  const path='discovery/postings/'+item.id+'/decision';
+  await api(path,{decision:'registered',reasons:['맞춤 이유'],note:'기존 내용'});
+  await page.goto(origin+'/?view=recommendations&posting='+item.id);
+  await page.getByRole('button',{name:'이유 수정',exact:true}).click();
+  const form=page.locator('.decision-form');
+  await form.getByRole('button',{name:'맞춤 이유',pressed:true}).click();
+  await form.getByLabel('자세한 이유').fill('내가 고친 내용');
+  const {posting}=await api(path,{decision:'registered',note:'다른 기기의 내용'});
+  await form.getByRole('button',{name:'수정 저장'}).click();
+  await form.getByRole('alert').filter({hasText:'다른 기기에서 공고'}).waitFor();
+  assert.equal(await form.getByLabel('자세한 이유').inputValue(),'내가 고친 내용');
+  assert.deepEqual((await api('discovery/status')).items.find(p=>p.id===item.id).decision,posting.decision);
+});
+
+test('390px 추천 · 다른 기기가 같은 관심을 저장했다면 기존 지원 하나로 이어진다',async()=>{
+  await page.setViewportSize({width:390,height:844});
+  const item=await api('discovery/postings',{company:'모의들꽃',title:'설계',url:'https://example.org/flower',deadline:'2099-12-30'});
+  const path='discovery/postings/'+item.id+'/decision';
+  await page.goto(origin+'/?view=recommendations');
+  const button=page.getByRole('button',{name:'모의들꽃 · 설계 관심 저장',exact:true});
+  await button.waitFor();
+  const first=await api(path,{decision:'registered',reasons:['거리'],note:'먼저 저장'});
+  const [response]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(path)),button.click()]);
+  assert.equal(response.status(),200);
+  assert.deepEqual((await response.json()).data,first);
+  const notice=page.locator('.discovery-notice').filter({hasText:'지원서 작성'});
+  await notice.getByRole('button',{name:'지원서 작성'}).click();
+  await form().waitFor();
+  assert.equal(await form().locator('[name=memo]').inputValue(),'거리 · 먼저 저장');
+  assert.deepEqual((await api('bootstrap')).applications.filter(a=>a.jobId===first.job.id),[first.application]);
+});

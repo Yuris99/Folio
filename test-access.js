@@ -1055,3 +1055,165 @@ test('공고 삭제 · 저장 실패 시 공고, 추천과 보관 기록 모두 
   const latest=(await (await request(route+'/deletion')).json()).data;
   assert.deepEqual(latest,plan);
 });
+
+test('추천 결정 · 구형 화면과 MCP가 같은 결정을 반복해도 빈 칸은 덮지 않는다', async t=>{
+  assert.ok((await fixture(t,database())).ready);
+  const path='discovery/postings';
+  for(const decision of ['registered','rejected']){
+    const {data:{id}}=await (await jsonRequest(path,{
+      company:'가상'+decision,title:'설계',url:'https://example.org/'+decision
+    },'POST')).json();
+    const post=data=>jsonRequest(path+'/'+id+'/decision',{decision,...data},'POST');
+    const read=()=>callTool('folio_get',{section:'recommendations',id});
+    const first=(await (await post({reasons:['근무지'],note:'모의 의견'})).json()).data;
+    for(const body of [{},{reasons:[],note:''},{reasons:[' ',''],note:'   '}]){
+      const res=await post(body);
+      assert.equal(res.status,200);
+      assert.deepEqual((await res.json()).data.posting.decision,first.posting.decision);
+    }
+    const repeat=await callTool('folio_decide_recommendation',{id,decision});
+    assert.equal(repeat.applicationId,first.application?.id||'');
+    await callTool('folio_decide_recommendation',{id,decision,reasons:null,note:null});
+    assert.deepEqual((await read()).decision,first.posting.decision);
+    await post({reasons:[],note:'다른 의견'});
+    assert.deepEqual((await read()).decision.reasons,['근무지']);
+    await post({reasons:['거리'],note:''});
+    assert.equal((await read()).decision.note,'다른 의견');
+    const current=(await read()).decision;
+    const change={decision,replaceDetails:true,reasons:[],note:''};
+    assert.equal((await post(change)).status,400);
+    assert.equal((await post({...change,expectedDecidedAt:first.posting.decision.decidedAt})).status,409);
+    assert.deepEqual((await read()).decision,current);
+    await callTool('folio_decide_recommendation',{id,...change,expectedDecidedAt:current.decidedAt});
+    const cleared=(await read()).decision;
+    assert.deepEqual([cleared.kind,cleared.reasons,cleared.note],[decision,[],'']);
+    assert.notEqual(cleared.decidedAt,current.decidedAt);
+    if(first.application)assert.equal((await callTool('folio_get',{section:'applications',id:first.application.id})).memo,'근무지 · 모의 의견');
+  }
+});
+
+test('추천 결정 · 거절을 뒤집는 오래된 화면과 봇을 멈추고 확인한 변경만 반영한다', async t=>{
+  const {file}=await fixture(t,database());
+  const {data:{id}}=await (await jsonRequest('discovery/postings',{
+    company:'모의숲',title:'편집',url:'https://example.org/forest'
+  },'POST')).json();
+  const path='discovery/postings/'+id;
+  const post=change=>jsonRequest(path+'/decision',change,'POST');
+  const reject={decision:'rejected',reasons:['근무 지역'],note:'거절한 곳'};
+  const interest={decision:'registered',reasons:[],note:''};
+  const {data:{posting}}=await (await post(reject)).json();
+  const workspace=()=>JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace;
+  const snapshot=workspace();
+  for(const change of [interest,{...interest,expectedDecidedAt:''},{...interest,reasons:['경험']}]){
+    const res=await post(change);
+    assert.equal(res.status,409);
+    assert.match((await res.json()).message,/다른 기기에서 거절했어요/);
+  }
+  const conflict=await jsonRequestForTool('folio_decide_recommendation',{id,decision:'registered'});
+  assert.equal(conflict.isError,true);
+  assert.match(conflict.content[0].text,/거절했어요/);
+  assert.equal((await jsonRequest(path,{hidden:false,expectedDecidedAt:'old'})).status,409);
+  assert.deepEqual(workspace(),snapshot);
+  const ok=await callTool('folio_decide_recommendation',{id,decision:'registered',expectedDecidedAt:posting.decision.decidedAt});
+  assert.ok(ok.applicationId);
+  assert.equal((await callTool('folio_get',{section:'applications',id:ok.applicationId})).memo,'');
+  assert.equal((await post(reject)).status,409);
+  assert.equal((await post({...reject,expectedDecidedAt:posting.decision.decidedAt})).status,409);
+  assert.equal((await callTool('folio_get',{section:'recommendations',id})).decision.kind,'registered');
+});
+
+test('추천 결정 · 같은 요청은 이미 저장된 결과를 반환하고 오래된 변경만 거부한다',async t=>{
+  const {file,ready}=await fixture(t,database());
+  assert.ok(ready);
+  const workspace=()=>JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace;
+  for(const decision of ['registered','rejected']){
+    const {data:{id}}=await (await jsonRequest('discovery/postings',{
+      company:'모의'+decision,title:'설계',url:'https://example.org/repeat-'+decision
+    },'POST')).json();
+    const post=data=>jsonRequest('discovery/postings/'+id+'/decision',{decision,expectedDecidedAt:'',...data},'POST');
+    const details={reasons:['근무지'],note:'원래 의견'};
+    const {data:first}=await (await post(details)).json();
+    const snapshot=workspace();
+    for(const body of [{},{reasons:[' '],note:'  '},{expectedDecidedAt:'old'},details,{reasons:[' 근무지 ','근무지']}]){
+      const res=await post(body);
+      assert.equal(res.status,200);
+      assert.deepEqual((await res.json()).data,first);
+    }
+    const result=await callTool('folio_decide_recommendation',{id,decision,expectedDecidedAt:''});
+    assert.equal(result.applicationId,first.application?.id||'');
+    for(const body of [{note:'새 의견'},{reasons:['새 이유']},{decision:decision==='registered'?'rejected':'registered'},
+      {replaceDetails:true,expectedDecidedAt:'old',reasons:[],note:''},
+      {replaceDetails:true,expectedDecidedAt:'old',...details}]){
+      assert.equal((await post(body)).status,409);
+    }
+    assert.deepEqual(workspace(),snapshot);
+  }
+});
+
+test('추천 결정 · 화면과 봇의 null 옵션은 생략과 같고 잘못된 타입은 거부한다',async t=>{
+  assert.ok((await fixture(t,database())).ready);
+  const {data:{id}}=await (await jsonRequest('discovery/postings',{
+    company:'모의단풍',title:'기획',url:'https://example.org/null-options'
+  },'POST')).json();
+  const path='discovery/postings/'+id;
+  const options={expectedDecidedAt:null,replaceDetails:null};
+  const post=data=>jsonRequest(path+'/decision',{decision:'rejected',...data},'POST');
+  const first=await post({...options,reasons:['거리'],note:'남길 의견'});
+  assert.equal(first.status,200);
+  const {data:{posting}}=await first.json();
+  await callTool('folio_decide_recommendation',{id,decision:'rejected',...options,reasons:null,note:null});
+  assert.deepEqual((await callTool('folio_get',{section:'recommendations',id})).decision,posting.decision);
+  assert.equal((await post({...options,decision:'registered'})).status,409);
+  assert.equal((await post({...options,note:'새 의견'})).status,200);
+  assert.equal((await callTool('folio_get',{section:'recommendations',id})).decision.note,'새 의견');
+  assert.equal((await post({expectedDecidedAt:'',note:'덮기 시도'})).status,409);
+  for(const body of [{expectedDecidedAt:false},{replaceDetails:0},{replaceDetails:'false'}]){
+    assert.equal((await post(body)).status,400);
+  }
+  assert.equal((await jsonRequest(path,{hidden:false,expectedDecidedAt:null})).status,200);
+  const listing=await (await jsonRequest('mcp',{jsonrpc:'2.0',id:1,method:'tools/list'},'POST',bearer)).json();
+  const schema=listing.result.tools.find(x=>x.name==='folio_decide_recommendation').inputSchema.properties;
+  assert.deepEqual(schema.expectedDecidedAt.type,['string','null']);
+  assert.deepEqual(schema.replaceDetails.type,['boolean','null']);
+});
+
+test('추천 결정 · 이유를 지울 때 최신 결정 시각이 빠졌다면 필요한 칸을 알려 준다',async t=>{
+  assert.ok((await fixture(t,database())).ready);
+  const {data:{id}}=await (await jsonRequest('discovery/postings',{
+    company:'가상바다',title:'개발',url:'https://example.org/clear'
+  },'POST')).json();
+  const path='discovery/postings/'+id+'/decision';
+  const decision='registered';
+  const {data:{posting}}=await (await jsonRequest(path,{decision,note:'남길 내용'},'POST')).json();
+  for(const expectedDecidedAt of [undefined,null,'','  ']){
+    const body={decision,replaceDetails:true,reasons:[],note:'',expectedDecidedAt};
+    const res=await jsonRequest(path,body,'POST');
+    assert.equal(res.status,400);
+    assert.match((await res.json()).message,/최신.*expectedDecidedAt/);
+    const error=await jsonRequestForTool('folio_decide_recommendation',{id,...body});
+    assert.equal(error.isError,true);
+    assert.match(error.content[0].text,/최신.*expectedDecidedAt/);
+  }
+  assert.deepEqual((await callTool('folio_get',{section:'recommendations',id})).decision,posting.decision);
+});
+
+test('추천 결정 · 등록만 한 옛 공고에 관심을 저장하면 지원 한 건이 남는다',async t=>{
+  const db=JSON.parse(database());
+  const decision={kind:'registered',reasons:['직무'],note:'기존 의견',decidedAt:'2026-11-25T00:00:00.000Z'};
+  const item={id:'legacy',savedJobId:'one',company:'모의',title:'기획',url:'https://example.org/legacy',sources:[],decision};
+  db.users.u.workspace.discovery={items:[item]};
+  const {file,ready}=await fixture(t,JSON.stringify(db));
+  assert.ok(ready);
+  const saved=()=>JSON.parse(fs.readFileSync(file,'utf8')).users.u.workspace;
+  const res=await jsonRequest('discovery/postings/legacy/decision',{decision:'registered',expectedDecidedAt:decision.decidedAt},'POST');
+  assert.equal(res.status,200);
+  const {data:{posting,application}}=await res.json();
+  assert.ok(application?.id);
+  assert.equal(posting.applicationId,application.id);
+  assert.deepEqual([application.jobId,application.status,application.memo],['one','관심','직무 · 기존 의견']);
+  assert.deepEqual(saved().applications.filter(a=>a.jobId==='one'),[application]);
+  const retry=await callTool('folio_decide_recommendation',{id:item.id,decision:'registered'});
+  assert.equal(retry.applicationId,application.id);
+  assert.deepEqual(saved().discovery.items[0].decision,decision);
+  assert.deepEqual(saved().applications.filter(a=>a.jobId==='one'),[application]);
+});

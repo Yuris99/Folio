@@ -840,17 +840,34 @@ async function handleApi(req,res,url) {
       if(postingMatch){
         const item=discoveryState.items.find(x=>x.id===postingMatch[1]);if(!item)return fail(res,404,'추천 공고를 찾을 수 없습니다.','NOT_FOUND');
         if(method==='POST'&&postingMatch[2]==='save'){const job=discovery.savePosting(w,item);saveWorkspace();return ok(res,job);}
-        if(method==='POST'&&postingMatch[2]==='decision'){const {job,application}=discovery.decidePosting(w,item,payload);saveWorkspace();return ok(res,{posting:discovery.postingView(w,item),job,application});}
+        if(method==='POST'&&postingMatch[2]==='decision'){
+          const {job,application}=discovery.decidePosting(w,item,payload);
+          saveWorkspace();
+          return ok(res,{posting:discovery.postingView(w,item),job,application});
+        }
         if(method==='DELETE'&&!postingMatch[2]){discovery.deletePosting(discoveryState,item);saveWorkspace();res.writeHead(204);return res.end();}
         if(method==='PATCH'&&!postingMatch[2]){
           if(payload.hidden===undefined&&payload.tags===undefined)throw new Error('INVALID_POSTING');
-          if(payload.hidden!==undefined){if(typeof payload.hidden!=='boolean')throw new Error('INVALID_POSTING');item.hidden=payload.hidden;if(!item.hidden&&item.decision?.kind==='rejected')delete item.decision;}
+          if(payload.hidden!==undefined){
+            if(typeof payload.hidden!=='boolean')throw new Error('INVALID_POSTING');
+            discovery.checkDecision(item,payload.expectedDecidedAt);
+            item.hidden=payload.hidden;
+            if(!item.hidden&&item.decision?.kind==='rejected')delete item.decision;
+          }
           if(payload.tags!==undefined)discovery.setTags(item,payload.tags);
           saveWorkspace();return ok(res,discovery.postingView(w,item));
         }
       }
     }catch(error){
-      const messages={INVALID_POSTING:'공고 제목, 올바른 URL, 마감일(YYYY-MM-DD), 평가 단계(1~5), 평점(0~5), 링크 주소를 확인해 주세요.',INVALID_DECISION:'등록 또는 거절을 선택해 주세요.'};
+      if(error.message==='POSTING_REJECTED')return fail(res,409,'다른 기기에서 거절했어요. 거절함에서 공고를 확인하고 거절을 취소한 뒤 관심에 저장하세요.',error.message);
+      if(error.message==='DECISION_CHANGED')return fail(res,409,'다른 기기에서 공고의 결정이나 이유를 바꿨어요. 최신 공고를 다시 열어 확인해 주세요.',error.message);
+      const messages={
+        INVALID_POSTING:'공고 제목, 올바른 URL, 마감일(YYYY-MM-DD), 평가 단계(1~5), 평점(0~5), 링크 주소를 확인해 주세요.',
+        INVALID_DECISION:'등록 또는 거절을 선택해 주세요.',
+        INVALID_DECISION_TIME:'공고를 다시 열어 최신 결정 시각(decision.decidedAt)을 확인하고 expectedDecidedAt에 넣어 주세요.',
+        INVALID_REPLACE_DETAILS:'이유와 메모를 직접 바꾸려면 replaceDetails에 true를 넣고, 그대로 두려면 생략하세요.',
+        INVALID_DECISION_DETAILS:'이유(reasons)는 배열로 보내세요. 직접 수정할 때는 메모(note)도 문자열로 함께 보내세요.'
+      };
       if(!Object.hasOwn(messages,error.message))throw error;
       return fail(res,400,messages[error.message],error.message);
     }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { draftLink, interestDecision, nextAction } from './src/applicationFlow.ts'
 
 test('관심 저장은 접수나 메모를 만들지 않고 선택한 지원 ID를 연다',()=>{
-  assert.deepEqual(interestDecision,{decision:'registered',reasons:[],note:''})
+  assert.deepEqual(interestDecision,{decision:'registered'})
   assert.deepEqual(draftLink('second'),{edit:'second',section:'draft'})
   for(const status of ['관심','지원 준비','작성 중','서류 준비'])assert.equal(nextAction({status},'서류 마감',true),'draft')
 })

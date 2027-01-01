@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { draftLink, interestDecision } from '../applicationFlow';
+import { draftLink, interestDecision, type DecisionPayload } from '../applicationFlow';
 import { api } from '../api';
 import { EmptyState, PageHead } from '../components/Common';
 import { DateInput } from '../components/DateInput';
 import { Modal } from '../components/Modal';
 import { WatchCompanies } from '../components/WatchCompanies';
 import { PriorityEditor, type PriorityInput } from '../components/PriorityEditor';
-import { RecommendationDecisionModal, type DecisionKind, type DecisionPayload } from '../components/RecommendationDecision';
+import { DecisionNotice, RecommendationDecisionModal, type DecisionKind } from '../components/RecommendationDecision';
 import { FactList, KeyLine, RecommendationDetail, ScoreMark, TagEditor, TagList } from '../components/RecommendationDetail';
 import { isClosedRecommendation as isClosed, isRegisteredRecommendation as isRegistered, matchesRecommendationTab, recommendationReason, recommendationScore, recommendationTabs as tabs } from '../recommendations';
 import type { Mutation } from '../hooks/useFolio';
@@ -34,7 +34,7 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
   });
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [deciding, setDeciding] = useState<{ item: DiscoveredJob; kind: DecisionKind } | null>(null);
+  const [deciding, setDeciding] = useState<{ item: DiscoveredJob; kind: DecisionKind; editing?: boolean } | null>(null);
   const [deleting, setDeleting] = useState<DiscoveredJob | null>(null);
   const [message, setMessage] = useState('');
   const [savedId, setSavedId] = useState('');
@@ -87,16 +87,18 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
   }
 
   function decidePosting(item: DiscoveredJob, value: DecisionPayload) {
-    void perform(value.decision === 'rejected' ? '공고 거절' : '지원 추가', () => api.decideDiscoveredJob(item.id, value), result => {
-      if(value.decision==='registered')setSavedId(result.application?.id || '');
+    const label = value.replaceDetails ? '이유 수정' : value.decision === 'rejected' ? '공고 거절' : '지원 추가';
+    void perform(label, () => api.decideDiscoveredJob(item, value), result => {
       setDeciding(null);
       if (selectedId === item.id) closePosting();
+      if (value.replaceDetails) return setMessage('이유를 수정했습니다.');
+      if(value.decision==='registered')setSavedId(result.application?.id || '');
       setMessage(value.decision === 'rejected' ? '거절함으로 옮겼습니다. 거절 이유는 거절함에 남고, 거기서 되돌릴 수 있습니다.' : '지원 관리에 \'관심\' 단계로 추가했습니다. 공고와 추천 사유·평가도 함께 옮겼습니다.');
     });
   }
 
   function restorePosting(item: DiscoveredJob) {
-    void perform('거절 취소', () => api.restoreDiscoveredJob(item.id), () => setMessage('거절을 취소하고 추천 목록으로 되돌렸습니다.'));
+    void perform('거절 취소', () => api.restoreDiscoveredJob(item), () => setMessage('거절을 취소하고 추천 목록으로 되돌렸습니다.'));
   }
 
   function removePosting(item: DiscoveredJob) {
@@ -144,12 +146,12 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
       {watchOpen && <WatchCompanies workspace={workspace} navigate={navigate} mutate={mutate} openPosting={setSelectedId} />}
     </section>
     {message && <p className="discovery-notice" role="status">{message} {savedId && <button className="button small" onClick={()=>navigate('applications',draftLink(savedId))}>지원서 작성</button>}</p>}
-    {error && !deciding && !adding && !deleting && <p className="discovery-notice error" role="alert">{error}</p>}
-    <div className="discovery-toolbar"><div className="section-tabs discovery-tabs">{tabs.map(value => <button key={value} className={tab === value ? 'active' : ''} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}<small>{eligible.filter(item => matchesRecommendationTab(item, value)).length}</small></button>)}</div><label className="application-search"><span aria-hidden="true">⌕</span><input aria-label="추천 공고 검색" placeholder="회사·직무·사유 검색" value={query} onChange={event => setQuery(event.target.value)} /></label><select aria-label="추천 공고 정렬" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">최근 추가순</option><option value="fit">추천순</option><option value="deadline">마감 임박순</option></select></div>
+    {error && !selected && !deciding && !adding && !deleting && <DecisionNotice message={error} />}
+    <div className="discovery-toolbar"><div className="section-tabs discovery-tabs">{tabs.map(value => <button key={value} className={tab === value ? 'active' : ''} aria-pressed={tab === value} onClick={() => { setError(''); setTab(value); }}>{value}<small>{eligible.filter(item => matchesRecommendationTab(item, value)).length}</small></button>)}</div><label className="application-search"><span aria-hidden="true">⌕</span><input aria-label="추천 공고 검색" placeholder="회사·직무·사유 검색" value={query} onChange={event => setQuery(event.target.value)} /></label><select aria-label="추천 공고 정렬" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">최근 추가순</option><option value="fit">추천순</option><option value="deadline">마감 임박순</option></select></div>
     {(tabTags.length > 0 || tagFilter) && <div className="tag-filter" role="group" aria-label="태그로 거르기"><span>태그</span>{tagFilter && !tagCounts.has(tagFilter) && <button className="active" aria-pressed onClick={() => setTagFilter('')}>#{tagFilter} 0</button>}{tabTags.map(([tag, count]) => <button key={tag} className={tagFilter === tag ? 'active' : ''} aria-pressed={tagFilter === tag} onClick={() => setTagFilter(tagFilter === tag ? '' : tag)}>#{tag} <small>{count}</small></button>)}{tagFilter && <button className="tag-filter-clear" onClick={() => setTagFilter('')}>× 거르기 해제</button>}</div>}
     <p className="discovery-caption">추천 탭에는 아직 결정하지 않은 진행 중 공고만 보입니다. 이전에 불합격하거나 보관한 공고는 추천에서 제외합니다. 필요 없어진 공고는 삭제하세요.</p>
     {visible.length ? <div className="rl-list">{visible.map(item => { const reason = recommendationReason(item); return <article className="rl-item" key={item.id}>
-      <button className="rl-main" onClick={() => setSelectedId(item.id)}>
+      <button className="rl-main" onClick={() => { setError(''); setSelectedId(item.id); }}>
         <ScoreMark item={item} />
         <div className="rl-body">
           <p className="rl-company"><b>{item.company || '기업명 확인 필요'}</b>{item.watchId && <span className="watch-star" aria-label="관심 기업"> ★</span>}{item.companyInfo?.summary && <span className="rl-summary">{item.companyInfo.summary}</span>}</p>
@@ -172,10 +174,15 @@ export function RecommendationsPage({ workspace, navigate, mutate }: { workspace
     {adding && <AddPosting workspace={workspace} busy={busy} error={error} onClose={() => { setAdding(false); setError(''); }} onSave={value => void perform('공고 추가', () => api.addDiscoveredJob(value), result => { setAdding(false); setSelectedId(result.id); })} />}
     {selected && <Modal title={selected.title} kicker={selected.company || '공고 상세'} wide onClose={closePosting}>
       <RecommendationDetail item={selected} tagEditor={<TagEditor tags={selected.tags || []} suggestions={allTags} busy={busy} onChange={tags => saveTags(selected, tags)} />} sourceLine={`${sourceLabel(selected)} · ${timeLabel(selected.discoveredAt)} 추가`}
-        actions={<><a className="button" href={selected.url} target="_blank" rel="noreferrer">원문 보기 ↗</a>{watchAction(selected, true)}<button className="button discovery-remove-button" disabled={busy} onClick={() => { setError(''); setDeleting(selected); }}>삭제</button><span className="discovery-detail-decide">{decisionActions(selected, true)}</span></>}
-        notice={<>{isClosed(selected) && <p className="discovery-notice">마감된 공고입니다.</p>}{selected.decision && <DecisionNote item={selected} />}{error && !deciding && !deleting && <p className="discovery-notice error" role="alert">{error}</p>}{message && <p className="discovery-notice" role="status">{message}</p>}</>} />
+        actions={<><a className="button" href={selected.url} target="_blank" rel="noreferrer">원문 보기 ↗</a>{watchAction(selected, true)}<button className="button discovery-remove-button" disabled={busy} onClick={() => { setError(''); setDeleting(selected); }}>삭제</button><span className="discovery-detail-decide">
+          {selected.decision?.decidedAt && <button className="button" disabled={busy} onClick={() => {
+            if (!selected.decision) return;
+            setError(''); setDeciding({ item: selected, kind: selected.decision.kind, editing: true });
+          }}>이유 수정</button>}
+          {decisionActions(selected, true)}</span></>}
+        notice={<>{isClosed(selected) && <p className="discovery-notice">마감된 공고입니다.</p>}{selected.decision && <DecisionNote item={selected} />}{error && !deciding && !deleting && <DecisionNotice message={error} />}{message && <p className="discovery-notice" role="status">{message}</p>}</>} />
     </Modal>}
-    {deciding && <RecommendationDecisionModal item={deciding.item} kind={deciding.kind} busy={busy} error={error} onClose={() => setDeciding(null)} onSubmit={value => decidePosting(deciding.item, value)} />}
+    {deciding && <RecommendationDecisionModal item={deciding.item} kind={deciding.kind} editing={deciding.editing} busy={busy} error={error} onClose={() => setDeciding(null)} onSubmit={value => decidePosting(deciding.item, value)} />}
     {deleting && <Modal title="추천 공고 삭제" kicker={`${deleting.company || '회사 확인 필요'} · ${deleting.title}`} compact onClose={() => setDeleting(null)}>
       <div className="discovery-settings">
         <p>이 추천 공고를 목록에서 지웁니다. 같은 공고는 봇이 다시 넣어도 보이지 않습니다.</p>

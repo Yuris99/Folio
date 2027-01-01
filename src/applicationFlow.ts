@@ -1,6 +1,7 @@
 import type { Application, Job, Interview } from './types'
 
-export const interestDecision = { decision: 'registered' as const, reasons: [] as string[], note: '' }
+export type DecisionPayload = { decision: 'registered' | 'rejected'; reasons?: string[]; note?: string; replaceDetails?: boolean }
+export const interestDecision = { decision: 'registered' as const }
 
 export function draftLink(id: string) {
   return { edit: id, section: 'draft' }
