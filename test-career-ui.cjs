@@ -884,14 +884,23 @@ test('수상일을 추측하지 않고 이름을 다시 쓸 수 있으며 폰의
   await press(templates,'수상');
   await dialog.getByLabel('상 이름',{exact:true}).fill('별빛상');
   const date=dialog.getByLabel('수상일',{exact:true});
-  for(const value of ['260301','251201']){
+  for(const [value,height] of [['260301',844],['251201',480]]){
+    await p.setViewportSize({width:390,height});
     await date.fill(value);
     await press(dialog,'저장');
     await dialog.getByRole('alert').filter({hasText:'1900~2100'}).waitFor();
+    await p.waitForFunction(()=>document.activeElement?.id==='info-field-start');
+    const bounds=await date.evaluate(el=>{
+      const field=el.getBoundingClientRect(),footer=el.closest('form').querySelector('.ci-foot').getBoundingClientRect();
+      return {top:field.top,bottom:field.bottom,limit:Math.min(innerHeight,footer.top),
+        exposed:document.elementFromPoint(field.left+8,field.bottom-3)===el};
+    });
+    assert.ok(bounds.exposed && bounds.top>=0 && bounds.bottom<=bounds.limit,JSON.stringify(bounds));
     assert.equal(await date.inputValue(),value);
     assert.equal(await date.getAttribute('aria-invalid'),'true');
     assert.equal((await call()).book.entries.length,0);
   }
+  await p.setViewportSize({width:390,height:844});
   await date.fill('200301');
   await date.press('Tab');
   assert.equal(await date.getAttribute('aria-invalid'),null);

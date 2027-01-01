@@ -25,13 +25,17 @@ export function Editor({initial,save,close,fresh,hasBasic,focusKey,sources,fact,
   const relevant=reviewFields(e)
   const checked=relevant.length>0&&relevant.every(f=>e.checked.includes(f.key))
   const [extra,setExtra]=useState(false)
-  useEffect(()=>{
-    if(!focusKey)return
-    const frame=requestAnimationFrame(()=>{
-      const field=document.getElementById('info-field-'+focusKey)
+  function revealField(key:string){
+    // 오류 안내와 접혀 있던 칸까지 그린 뒤 하단 고정 단추 위로 이동한다.
+    return requestAnimationFrame(()=>{
+      const field=document.getElementById('info-field-'+key)
       field?.focus({preventScroll:true})
       field?.scrollIntoView({block:'center'})
     })
+  }
+  useEffect(()=>{
+    if(!focusKey)return
+    const frame=revealField(focusKey)
     return ()=>cancelAnimationFrame(frame)
   },[focusKey])
   function submit(event:FormEvent){
@@ -45,7 +49,7 @@ export function Editor({initial,save,close,fresh,hasBasic,focusKey,sources,fact,
       const v=values[f.key]
       if(f.type==='date'&&v&&!validDate(v)&&!(f.key==='end'&&v==='진행 중'&&!f.optional)){
         if(f.optional)setExtra(true)
-        requestAnimationFrame(()=>document.getElementById('info-field-'+f.key)?.focus())
+        revealField(f.key)
         return setError(f.label+'을 확인해 주세요. 연도는 1900~2100년, 날짜는 202603 또는 20260301처럼 적어 주세요.')
       }
     }
@@ -53,6 +57,7 @@ export function Editor({initial,save,close,fresh,hasBasic,focusKey,sources,fact,
       const precision=Math.min(values.start.length,values.end.length)
       if(values.start.slice(0,precision)>values.end.slice(0,precision)){
         if(list.some(f=>f.key==='end'&&f.optional))setExtra(true)
+        revealField('end')
         return setError('종료일이 시작일보다 빠릅니다. 날짜를 확인해 주세요.')
       }
     }
