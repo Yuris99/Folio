@@ -64,3 +64,37 @@ test('초안의 본문에서 여러 형식의 연락처를 제외하되 날짜�
     assert.equal(careerSnippets({...book,entries},[])[0].contact,true,s)
   }
 })
+
+test('참가자 수나 메신저 개발 설명은 남기고 실제 번호와 아이디는 초안과 검색에서 뺀다',()=>{
+  const draft=short=>careerSnippets({...book,entries:[{...award,checked:['name','short'],values:{name:'모의',short}}]},[],undefined,'draft')[0]
+  for(const s of ['참가자 1500-2000명','1500-2000년 자료','카카오톡: 알림 기능 개발','telegram: 봇 제작']){
+    const row=draft(s)
+    assert.equal(row.text,'상 이름  모의\n짧은 설명  '+s,s)
+    assert.equal(row.contact,false,s)
+  }
+  for(const s of ['1500-2000','전화 1588-1234 명동점','1666 1234','18001234','전화 1500-2000명',
+    '참가자 1500-2000명 / 1588-0000','참가자 1500-2000명, 010-0000-0000','카카오톡: project.dev',
+    'telegram: @fake_bot','telegram: helper_bot 제작','카톡: 테스트123','카톡 아이디: 모의','카카오톡：ｄｅｖ１２３',
+    '카톡@sample','텔레그램 ID: id_24','카카오톡: 알림 기능 개발, 카톡: real_id','telegram: 봇 제작 @fake_bot','telegram: 봇 제작\n@fake_bot']){
+    const row=draft(s)
+    assert.equal(row.text,'상 이름  모의',s)
+    assert.ok(!row.keywords.includes(s),s)
+    assert.deepEqual(row.skipped,['짧은 설명 · 연락처 의심'],s)
+  }
+})
+
+test('메신저 설명 다음 줄이 아이디면 초안과 검색에서 빼고 일반 문장은 보존한다',()=>{
+  const draft=short=>careerSnippets({...book,entries:[{...award,checked:['name','short'],values:{name:'모의',short}}]},[],undefined,'draft')[0]
+  for(const s of ['telegram: 봇 제작\nhelper_bot','telegram: 봇 제작\n아이디 helper_bot',
+    '카카오톡: 알림 기능 개발.\r\n  ID: Test.42 \r\n후속 작업','카톡: 기능 구현\nｈｅｌｐｅｒ＿ｂｏｔ',
+    '텔레그램: 서비스 운영\n아이디 별토리','kakao: 도구 설계\n_dev-02\n추가 설명']){
+    const row=draft(s)
+    assert.equal(row.text,'상 이름  모의',s)
+    assert.equal(row.keywords.includes(s.split('\n')[1].trim()),false,s)
+    assert.deepEqual(row.skipped,['짧은 설명 · 연락처 의심'])
+  }
+  for(const s of ['telegram: 봇 제작\n알림을 개발했습니다.','카카오톡: 기능 개발\r\nAPI 요청을 처리했습니다.',
+    'telegram: 봇 제작\n아이디 입력 기능을 추가했습니다.','telegram: 봇 제작\nBuilt a notification service.']){
+    assert.equal(draft(s).text,'상 이름  모의\n짧은 설명  '+s,s)
+  }
+})

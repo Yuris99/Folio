@@ -927,7 +927,8 @@ test('초안에 넣기 전에 봇이 읽을 문구를 보여 주고 단건·묶�
   w.applications[0].memo='첫 문단';
   w.careerBook={version:2,entries:[
     {id:'profile',kind:'basic',checked:['name','phone','address','military'],values:{name:'별이',phone:'비공개번호',address:'비공개주소',military:'비공개병역'}},
-    {id:'activity1',kind:'activity',checked:['name','result'],values:{name:'별빛 봉사',role:'미확인역할',short:'문의 010-0000-0000',result:'문의 (02)123-4567'}},
+    {id:'activity1',kind:'activity',checked:['name','result','org','long'],values:{name:'별빛 봉사',
+      org:'telegram: 봇 제작\nhelper_bot',long:'카카오톡: 알림 개발\n아이디 helper_02',role:'미확인역할',short:'문의 010-0000-0000',result:'문의 (02)123-4567'}},
     {id:'hide',kind:'award',private:true,checked:['name'],values:{name:'비공개상'}}
   ],plans:[],none:[],grants:[],until:0,format:1,limit:''};
   const {p,origin,bot}=await bulkPage(t,w);
@@ -938,7 +939,7 @@ test('초안에 넣기 전에 봇이 읽을 문구를 보여 주고 단건·묶�
   const memo=form.locator('[name=memo]');
   await press(form,'커리어에서 가져오기');
   await finder.locator('article').first().waitFor();
-  assert.doesNotMatch(await finder.innerText(),/비공개번호|비공개주소|비공개병역|비공개상|미확인역할|0000|4567/);
+  assert.doesNotMatch(await finder.innerText(),/비공개번호|비공개주소|비공개병역|비공개상|미확인역할|0000|4567|helper_bot|helper_02/);
   const row=finder.locator('article').filter({hasText:'별빛 봉사'});
   assert.match(await row.innerText(),/연결한 봇도/);
   await press(row,'초안에 넣기');
